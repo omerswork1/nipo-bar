@@ -176,6 +176,7 @@
 
   // ---- rendering
   function renderAcct() {
+    var al = $('adminlink'); if (al) al.hidden = !(state.user && state.user.isAdmin); // only admins see the link
     acctBtn.className = 'acct' + (state.user ? ' in' : '');
     if (state.user) acctBtn.textContent = state.user.name; else acctBtn.replaceChildren(bi('התחברות', 'Log in'));
   }

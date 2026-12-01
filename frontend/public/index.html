@@ -22,8 +22,16 @@
     <a href="reserve.html"><span data-he>הזמנת מקום</span><span data-en>Reserve</span></a>
     <a href="#gallery"><span data-he>גלריה</span><span data-en>Gallery</span></a>
     <a href="#visit"><span data-he>הגעה</span><span data-en>Visit</span></a>
+    <a href="admin.html" id="adminlink" hidden><span data-he>ניהול</span><span data-en>Admin</span></a>
     <button class="acct" id="acct" type="button"><span data-he>התחברות</span><span data-en>Log in</span></button>
-    <button class="theme" id="theme" type="button" aria-label="Theme"><i></i><span data-he></span><span data-en></span></button>
+    <div class="themepick" id="themepick">
+      <button class="theme" id="theme" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Theme"><i></i><span data-he></span><span data-en></span></button>
+      <div class="tp-menu" role="menu" hidden>
+        <button type="button" role="menuitemradio" data-t="dark" aria-checked="false"><i></i><span data-he>כהה</span><span data-en>Dark</span></button>
+        <button type="button" role="menuitemradio" data-t="light" aria-checked="false"><i></i><span data-he>בהיר</span><span data-en>Light</span></button>
+        <button type="button" role="menuitemradio" data-t="pink" aria-checked="false"><i></i><span data-he>ורוד</span><span data-en>Pink</span></button>
+      </div>
+    </div>
     <button class="lang" id="lang" type="button">EN</button>
   </nav>
 </header>
