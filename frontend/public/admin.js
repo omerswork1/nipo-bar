@@ -29,6 +29,13 @@
     reservation_in_past: ['ההזמנה כבר התחילה', 'The reservation has already started'],
     not_found: ['ההזמנה לא נמצאה', 'Reservation not found'],
     network: ['אין חיבור לשרת', 'Cannot reach the server'],
+    username_taken: ['שם המשתמש תפוס', 'That username is taken'],
+    invalid_username: ['שם משתמש לא תקין (3 עד 64 תווים)', 'Invalid username (3 to 64 characters)'],
+    invalid_name: ['נדרש שם (עד 80 תווים)', 'Enter a name (up to 80 characters)'],
+    invalid_password: ['הסיסמה צריכה להיות 8 עד 128 תווים', 'Password must be 8 to 128 characters'],
+    invalid_admin: ['ערך הרשאה לא תקין', 'Invalid role value'],
+    cannot_delete_self: ['אי אפשר למחוק את החשבון שלך מכאן', 'You cannot delete your own account here'],
+    cannot_demote_self: ['אי אפשר להסיר הרשאות ניהול מעצמך', 'You cannot remove your own admin role'],
     internal: ['שגיאה בשרת', 'Server error'],
   };
   function errText(code) { var e = ERR[code] || ERR.internal; return bi(e[0], e[1]); }
@@ -49,7 +56,8 @@
   var night = function (n) { return new Date(n + 'T12:00:00Z'); };
   var dayLabel = function (n) { return bi(fDay.he.format(night(n)), fDay.en.format(night(n))); };
 
-  var state = { user: null, rows: [], when: 'upcoming', status: '', night: '' };
+  var state = { user: null, rows: [], users: [], tab: 'reservations', when: 'upcoming', status: '', night: '' };
+  var fDate = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' });
   var root = $('root'), msg = $('msg'), dlg = $('editdlg');
 
   // ---- login
@@ -77,8 +85,15 @@
     opts.forEach(function (o) { var el = h('option', { value: o[0] }, o[1]); if (o[0] === value) el.selected = true; s.appendChild(el); });
     return s;
   }
+  function tabsEl() {
+    function tab(id, he, en) { return h('button', { class: 'tabbtn', type: 'button', role: 'tab', 'aria-selected': String(state.tab === id), onclick: function () { state.tab = id; say(msg, ''); load(); } }, bi(he, en)); }
+    return h('div', { class: 'tabs', role: 'tablist' }, tab('reservations', 'הזמנות', 'Reservations'), tab('users', 'משתמשים', 'Users'));
+  }
   function render() {
-    $('logout').hidden = false; clear(root);
+    $('logout').hidden = false; clear(root); root.appendChild(tabsEl());
+    if (state.tab === 'users') renderUsers(); else renderReservations();
+  }
+  function renderReservations() {
     var L = function (he, en) { return document.documentElement.lang === 'en' ? en : he; };
     var nights = Array.from(new Set(state.rows.map(function (r) { return r.night; }))).sort();
     if (state.night && nights.indexOf(state.night) < 0) nights.push(state.night);
@@ -107,14 +122,66 @@
     root.appendChild(state.rows.length ? h('div', { class: 'tw' }, table) : h('p', { class: 'empty' }, bi('אין הזמנות להצגה', 'No reservations to show')));
   }
 
-  function load() {
+  function fail(x) { if (x.status === 401 || x.status === 403) { state.user = null; renderLogin(); } else say(msg, 'err', errText(x.code)); }
+  function load() { return state.tab === 'users' ? loadUsers() : loadReservations(); }
+  function loadReservations() {
     var qs = [];
     if (state.when !== 'all') qs.push('when=' + state.when);
     if (state.status) qs.push('status=' + state.status);
     if (state.night) qs.push('night=' + state.night);
     return api('GET', '/admin/reservations' + (qs.length ? '?' + qs.join('&') : '')).then(function (r) { state.rows = r.reservations; render(); })
-      .catch(function (x) { if (x.status === 401 || x.status === 403) { state.user = null; renderLogin(); } else say(msg, 'err', errText(x.code)); });
+      .catch(fail);
   }
+
+  // ---- users
+  function loadUsers() { return api('GET', '/admin/users').then(function (r) { state.users = r.users; render(); }).catch(fail); }
+  function renderUsers() {
+    var tbody = h('tbody');
+    state.users.forEach(function (u) {
+      var me = u.id === state.user.id;
+      tbody.appendChild(h('tr', null,
+        h('td', { class: 'num' }, String(u.id)),
+        h('td', null, u.name, me && h('small', { class: 'tag', style: 'margin-inline-start:8px' }, bi('(אתם)', '(you)'))),
+        h('td', { dir: 'ltr' }, u.username),
+        h('td', null, h('span', { class: 'pill' + (u.isAdmin ? ' ok' : '') }, u.isAdmin ? bi('מנהל', 'Admin') : bi('משתמש', 'User'))),
+        h('td', null, String(u.upcoming)),
+        h('td', { dir: 'ltr' }, fDate.format(new Date(u.createdAt))),
+        h('td', null, h('div', { class: 'acts' },
+          h('button', { class: 'btn ghost small', type: 'button', onclick: function () { openUser(u); } }, bi('עריכה', 'Edit')),
+          h('button', { class: 'btn ghost small danger', type: 'button', disabled: me, onclick: function () { removeUser(u); } }, bi('מחיקה', 'Delete'))))));
+    });
+    var heads = ['#', bi('שם', 'Name'), bi('שם משתמש', 'Username'), bi('תפקיד', 'Role'), bi('הזמנות עתידיות', 'Upcoming'), bi('הצטרף', 'Joined'), ''];
+    var table = h('table', { class: 'res' }, h('thead', null, h.apply(null, ['tr', null].concat(heads.map(function (x) { return h('th', null, x); })))), tbody);
+    root.appendChild(h('div', { class: 'bar' }, h('button', { class: 'btn ghost small', type: 'button', onclick: load }, bi('רענון', 'Refresh')),
+      h('span', { class: 'count' }, bi(state.users.length + ' משתמשים', state.users.length + ' users'))));
+    root.appendChild(h('div', { class: 'tw' }, table));
+  }
+  function removeUser(u) {
+    var en = document.documentElement.lang === 'en';
+    var q = en ? 'Delete user ' + u.username + ' and their ' + u.upcoming + ' upcoming reservation(s)? This cannot be undone.' : 'למחוק את המשתמש ' + u.username + ' ואת ' + u.upcoming + ' ההזמנות העתידיות שלו? אי אפשר לבטל.';
+    if (!confirm(q)) return;
+    api('DELETE', '/admin/users/' + u.id).then(load).then(function () { say(msg, 'ok', bi('המשתמש נמחק', 'User deleted')); }).catch(fail);
+  }
+  var udlg = $('userdlg'), editingUser = null;
+  function openUser(u) {
+    editingUser = u; say($('user-msg'), '');
+    $('user-name').value = u.name; $('user-username').value = u.username; $('user-pass').value = '';
+    $('user-admin').checked = u.isAdmin; $('user-admin').disabled = u.id === state.user.id;
+    if (udlg.showModal) udlg.showModal(); else udlg.setAttribute('open', '');
+  }
+  $('user-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var u = editingUser, body = {};
+    if ($('user-name').value !== u.name) body.name = $('user-name').value;
+    if ($('user-username').value.trim().toLowerCase() !== u.username) body.username = $('user-username').value;
+    if ($('user-pass').value) body.newPassword = $('user-pass').value;
+    if ($('user-admin').checked !== u.isAdmin) body.isAdmin = $('user-admin').checked;
+    if (!Object.keys(body).length) { udlg.close(); return; }
+    api('PATCH', '/admin/users/' + u.id, body).then(function () { udlg.close(); return load(); })
+      .then(function () { say(msg, 'ok', bi('המשתמש עודכן', 'User updated')); })
+      .catch(function (x) { say($('user-msg'), 'err', errText(x.code)); });
+  });
+  udlg.addEventListener('click', function (ev) { if (ev.target === udlg) udlg.close(); });
 
   // ---- delete
   function remove(r) {
@@ -154,7 +221,7 @@
       .then(function () { say(msg, 'ok', bi('ההזמנה עודכנה', 'Reservation updated')); })
       .catch(function (x) { say($('edit-msg'), 'err', errText(x.code)); if (x.code === 'slot_full') fillTimes(null); });
   });
-  document.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', function () { dlg.close(); }); });
+  document.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', function () { b.closest('dialog').close(); }); });
   dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
 
   $('logout').addEventListener('click', function () { api('POST', '/auth/logout', {}).catch(function () {}).then(function () { state.user = null; renderLogin(); }); });

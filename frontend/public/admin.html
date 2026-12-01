@@ -30,6 +30,9 @@ table.res .acts{display:flex;gap:8px}
 .who small{color:var(--muted)}
 .login{max-width:420px}
 @media (max-width:820px){.adm{padding:32px 16px 64px}}
+.adm .tabs{max-width:360px;margin-bottom:24px}
+.chk{display:flex;align-items:center;gap:10px;margin-bottom:16px;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -65,6 +68,19 @@ table.res .acts{display:flex;gap:8px}
     <div class="field"><label for="edit-time"><span data-he>שעה</span><span data-en>Time</span></label><select id="edit-time"></select></div>
     <div class="dlg-actions"><button class="btn" id="edit-save" type="submit"><span data-he>שמירה</span><span data-en>Save</span></button></div>
     <p id="edit-msg" class="msg" role="alert"></p>
+  </form>
+</dialog>
+
+<dialog id="userdlg" aria-labelledby="user-title">
+  <button class="dlg-x" type="button" data-close aria-label="Close">&times;</button>
+  <h3 id="user-title"><span data-he>עריכת משתמש</span><span data-en>Edit user</span></h3>
+  <form id="user-form" novalidate>
+    <div class="field"><label for="user-name"><span data-he>שם</span><span data-en>Name</span></label><input id="user-name" maxlength="80"></div>
+    <div class="field"><label for="user-username"><span data-he>שם משתמש</span><span data-en>Username</span></label><input id="user-username" maxlength="64" dir="ltr" autocapitalize="none" spellcheck="false"></div>
+    <div class="field"><label for="user-pass"><span data-he>סיסמה חדשה (אופציונלי)</span><span data-en>New password (optional)</span></label><input id="user-pass" type="password" maxlength="128" autocomplete="new-password" dir="ltr"><small><span data-he>מנתק את המשתמש מכל המכשירים</span><span data-en>Signs the user out everywhere</span></small></div>
+    <label class="chk"><input id="user-admin" type="checkbox"><span data-he>מנהל</span><span data-en>Admin</span></label>
+    <div class="dlg-actions"><button class="btn" type="submit"><span data-he>שמירה</span><span data-en>Save</span></button></div>
+    <p id="user-msg" class="msg" role="alert"></p>
   </form>
 </dialog>
 

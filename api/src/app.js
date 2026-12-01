@@ -291,6 +291,56 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     res.json({ ok: true });
   }));
 
+  // admin: user management
+  app.get('/api/admin/users', requireAdmin, wrap(async (req, res) => {
+    const { rows } = await q(
+      `SELECT u.id, u.username, u.name, u.is_admin, u.created_at,
+              (SELECT count(*)::int FROM reservations r WHERE r.user_id=u.id AND r.status='active' AND r.slot_start>$1) AS upcoming
+       FROM users u ORDER BY u.id LIMIT 1000`, [now()]);
+    res.json({ users: rows.map((u) => ({ ...publicUser(u), createdAt: new Date(u.created_at).toISOString(), upcoming: u.upcoming })) });
+  }));
+
+  app.patch('/api/admin/users/:id', requireAdmin, wrap(async (req, res) => {
+    const id = parseId(req.params.id), b = req.body, sets = [], vals = [];
+    const { rows: [cur] } = await q('SELECT id FROM users WHERE id=$1', [id]);
+    if (!cur) fail(404, 'not_found');
+    if (b.name !== undefined) {
+      const name = A.cleanName(b.name);
+      if (!A.validName(name)) fail(400, 'invalid_name');
+      vals.push(name); sets.push(`name=$${vals.length}`);
+    }
+    if (b.username !== undefined) {
+      const username = A.normUser(b.username);
+      if (!A.validUsername(username)) fail(400, 'invalid_username');
+      vals.push(username); sets.push(`username=$${vals.length}`);
+    }
+    if (b.newPassword !== undefined) {
+      if (!A.validPassword(b.newPassword)) fail(400, 'invalid_password');
+      vals.push(await A.hashPassword(b.newPassword)); sets.push(`password_hash=$${vals.length}`);
+    }
+    if (b.isAdmin !== undefined) {
+      if (typeof b.isAdmin !== 'boolean') fail(400, 'invalid_admin');
+      if (b.isAdmin === false && id === Number(req.user.id)) fail(409, 'cannot_demote_self'); // there is always one admin left: you
+      vals.push(b.isAdmin); sets.push(`is_admin=$${vals.length}`);
+    }
+    if (sets.length) {
+      vals.push(id);
+      try { await q(`UPDATE users SET ${sets.join(',')} WHERE id=$${vals.length}`, vals); }
+      catch (e) { if (e.code === '23505') fail(409, 'username_taken'); throw e; }
+      if (b.newPassword !== undefined) await q('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [id, id === Number(req.user.id) ? req.sessionHash : '']);
+    }
+    const { rows: [u] } = await q('SELECT id, username, name, is_admin, created_at FROM users WHERE id=$1', [id]);
+    res.json({ user: publicUser(u) });
+  }));
+
+  app.delete('/api/admin/users/:id', requireAdmin, wrap(async (req, res) => {
+    const id = parseId(req.params.id);
+    if (id === Number(req.user.id)) fail(409, 'cannot_delete_self');
+    const { rowCount } = await q('DELETE FROM users WHERE id=$1', [id]); // sessions and reservations cascade
+    if (!rowCount) fail(404, 'not_found');
+    res.json({ ok: true });
+  }));
+
   app.use('/api', (req, res) => res.status(404).json({ error: 'not_found' }));
 
   // eslint-disable-next-line no-unused-vars
