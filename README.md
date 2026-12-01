@@ -19,6 +19,6 @@ Without `DATABASE_URL` the integration tests are skipped and only unit tests run
 
 Rules: 30-minute slots 22:00 to 01:30 (Asia/Jerusalem), Mon to Fri, max 3 reservations per slot, one active reservation per person per night, bookable up to 30 days ahead.
 
-CI (`.github/workflows/ci.yml`): only the folders that changed are built; API tests run first when `api/` or `db/` changes; images are pushed to `ghcr.io/<owner>/<repo>/<service>` only from `main`.
+CI (`.github/workflows/ci.yml`): only the folders that changed are built; API tests run first when `api/` or `db/` changes; images are pushed to `ghcr.io/<owner>/<repo>/<service>` only from `main`, and also to Docker Hub as `<user>/nipo-frontend`, `nipo-api` and `nipo-db` when the repo secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access token) are set.
 
 Admin: open `/admin.html`. The API creates the admin account at start from `ADMIN_USERNAME` / `ADMIN_PASSWORD` (set `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env`, and in the k8s secret). The admin sees, moves (capacity rules still apply) and deletes any reservation. Existing databases need `db/migrations/002_admin.sql` applied by hand; migrations only auto-run on an empty volume.
