@@ -52,6 +52,14 @@
     network: ['אין חיבור לשרת. נסו שוב', 'Cannot reach the server. Try again'],
     internal: ['משהו השתבש אצלנו. נסו שוב', 'Something went wrong on our side. Try again'],
     closed: ['הבר סגור בלילה הזה', 'The bar is closed that night'],
+    invalid_amount: ['סכום לא תקין', 'Invalid amount'],
+    wallet_limit: ['הארנק מלא: אפשר להחזיק עד 1,000 מטבעות', 'Wallet is full: the limit is 1,000 coins'],
+    insufficient_funds: ['אין מספיק מטבעות. אפשר להוסיף בלחיצה אחת', 'Not enough coins. Topping up takes one click'],
+    sold_out: ['אזלו הכרטיסים להופעה הזו', 'This show is sold out'],
+    ticket_limit: ['אפשר לקנות עד 4 כרטיסים לכל הופעה', 'You can buy up to 4 tickets per show'],
+    show_over: ['ההופעה כבר התחילה', 'That show has already started'],
+    show_started: ['ההופעה כבר התחילה ואי אפשר למכור את הכרטיס', 'The show has started, so the ticket cannot be sold back'],
+    already_sold: ['הכרטיס כבר נמכר', 'That ticket was already sold'],
   };
   function errText(code) { var e = ERR[code] || ERR.internal; return bi(e[0], e[1]); }
   function say(el, kind, content) { if (!el) return; clear(el); el.className = 'msg' + (kind ? ' ' + kind : ''); if (content) el.appendChild(content); }
@@ -82,8 +90,19 @@
     return bi(fDay.he.format(nightDay(night)), fDay.en.format(nightDay(night)));
   }
 
+  // ---- small API for the other pages (shows.js, account.js)
+  var hooks = [];
+  window.Nipo = {
+    api: api, h: h, bi: bi, clear: clear, say: say, errText: errText, lang: lang, fmt: fmt, TZ: TZ,
+    user: function () { return state.user; },
+    showAuth: function (m) { showAuth(m); },
+    onRender: function (f) { hooks.push(f); },                 // called whenever the user or language changes
+    setBalance: function (n) { if (state.user) { state.user.balance = n; renderAll(); } },
+    openDlg: function (d) { openDlg(d); }, closeDlg: function (d) { closeDlg(d); },
+  };
+
   // ---- state
-  var state = { user: null, nights: [], night: null, slots: [], chosen: null, mine: [], editing: null, loading: false };
+  var state ={ user: null, nights: [], night: null, slots: [], chosen: null, mine: [], editing: null, loading: false };
 
   // ---- account button + dialogs
   var authDlg = $('authdlg'), accDlg = $('accdlg'), acctBtn = $('acct');
@@ -177,6 +196,11 @@
   // ---- rendering
   function renderAcct() {
     var al = $('adminlink'); if (al) al.hidden = !(state.user && state.user.isAdmin); // only admins see the link
+    var bal = $('bal');
+    if (bal) { // wallet chip: also the link to the personal page
+      bal.hidden = !state.user;
+      if (state.user) bal.replaceChildren(h('b', null, new Intl.NumberFormat('en').format(state.user.balance || 0)), h('small', null, bi('מטבעות', 'coins')));
+    }
     acctBtn.className = 'acct' + (state.user ? ' in' : '');
     if (state.user) acctBtn.textContent = state.user.name; else acctBtn.replaceChildren(bi('התחברות', 'Log in'));
   }
@@ -234,6 +258,7 @@
 
   function renderAll() {
     renderAcct();
+    hooks.forEach(function (f) { f(); });
     var root = $('res-root'); if (!root) return; clear(root);
     if (!state.user) { renderGate(root); return; }
     var grid = h('div', { class: 'res-grid' }); root.appendChild(grid);

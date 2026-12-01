@@ -57,7 +57,7 @@ test('register -> session cookie is httpOnly, /me works, logout kills the sessio
   const c = client();
   const r = await c.post('/api/auth/register', { username: ' Dana@Example.com ', name: '  Dana  ', password: 'password123' });
   assert.equal(r.status, 201);
-  assert.deepEqual(r.body.user, { id: 1, username: 'dana@example.com', name: 'Dana', isAdmin: false });
+  assert.deepEqual(r.body.user, { id: 1, username: 'dana@example.com', name: 'Dana', isAdmin: false, balance: 0 });
   const setCookie = r.headers.getSetCookie()[0];
   assert.match(setCookie, /HttpOnly/); assert.match(setCookie, /SameSite=Lax/);
   assert.equal((await c.get('/api/me')).status, 200);

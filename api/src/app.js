@@ -1,10 +1,13 @@
 const express = require('express');
 const slots = require('./slots');
 const A = require('./auth');
+const crypto = require('crypto');
 
 const COOKIE = 'nipo_sid';
 const SESSION_DAYS = 14;
 const MAX_ACTIVE_FUTURE = 10; // sanity cap per user (one per night anyway)
+const WALLET_MAX = 1000;       // fake money: top-ups stop at this balance
+const MAX_TICKETS_PER_SHOW = 4;
 
 class HttpError extends Error {
   constructor(status, code, extra) { super(code); this.status = status; this.code = code; this.extra = extra; }
@@ -53,13 +56,13 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     if (!token || !/^[0-9a-f]{64}$/.test(token)) fail(401, 'unauthenticated');
     const hash = A.hashToken(token);
     const { rows } = await q(
-      'SELECT u.id,u.username,u.name,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>$2', [hash, now()]);
+      'SELECT u.id,u.username,u.name,u.is_admin,u.balance FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>$2', [hash, now()]);
     if (!rows[0]) { clearCookie(res); fail(401, 'unauthenticated'); }
     req.user = rows[0]; req.sessionHash = hash;
     next();
   });
 
-  const publicUser = (u) => ({ id: Number(u.id), username: u.username, name: u.name, isAdmin: !!u.is_admin });
+  const publicUser = (u) => ({ id: Number(u.id), username: u.username, name: u.name, isAdmin: !!u.is_admin, balance: Number(u.balance || 0) });
   const view = (r) => ({
     id: Number(r.id), slot: new Date(r.slot_start).toISOString(), night: r.night_str || r.night,
     status: r.status, canModify: r.status === 'active' && new Date(r.slot_start).getTime() > now().getTime(),
@@ -85,7 +88,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     const hash = await A.hashPassword(pw);
     let user;
     try {
-      ({ rows: [user] } = await q('INSERT INTO users(username,name,password_hash) VALUES($1,$2,$3) RETURNING id,username,name', [username, name, hash]));
+      ({ rows: [user] } = await q('INSERT INTO users(username,name,password_hash) VALUES($1,$2,$3) RETURNING id,username,name,balance', [username, name, hash]));
     } catch (e) { if (e.code === '23505') fail(409, 'username_taken'); throw e; }
     await startSession(res, user.id);
     res.status(201).json({ user: publicUser(user) });
@@ -98,7 +101,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     const wait = loginLimiter.retryAfter(key);
     if (wait) { res.set('Retry-After', String(wait)); fail(429, 'rate_limited'); }
     if (typeof pw !== 'string' || pw.length > 128 || !username || username.length > 254) { loginLimiter.fail(key); fail(401, 'bad_credentials'); }
-    const { rows: [u] } = await q('SELECT id,username,name,password_hash,is_admin FROM users WHERE username=$1', [username]);
+    const { rows: [u] } = await q('SELECT id,username,name,password_hash,is_admin,balance FROM users WHERE username=$1', [username]);
     const ok = await A.verifyPassword(pw, u ? u.password_hash : await DUMMY);
     if (!u || !ok) { loginLimiter.fail(key); fail(401, 'bad_credentials'); }
     loginLimiter.reset(key);
@@ -143,7 +146,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     if (!sets.length) return res.json({ user: publicUser(req.user) });
     vals.push(req.user.id);
     let user;
-    try { ({ rows: [user] } = await q(`UPDATE users SET ${sets.join(',')} WHERE id=$${vals.length} RETURNING id,username,name,is_admin`, vals)); }
+    try { ({ rows: [user] } = await q(`UPDATE users SET ${sets.join(',')} WHERE id=$${vals.length} RETURNING id,username,name,is_admin,balance`, vals)); }
     catch (e) { if (e.code === '23505') fail(409, 'username_taken'); throw e; }
     if (newHash) await q('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [req.user.id, req.sessionHash]);
     res.json({ user: publicUser(user) });
@@ -251,6 +254,102 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     res.json({ reservation: view(row) });
   }));
 
+  // ---- wallet (fake money), shows and tickets
+  async function tx(fn) {
+    const c = await pool.connect();
+    try { await c.query('BEGIN'); const out = await fn(c); await c.query('COMMIT'); return out; }
+    catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; }
+    finally { c.release(); }
+  }
+  const showView = (s, taken) => ({
+    id: Number(s.id), slug: s.slug, title: { he: s.title_he, en: s.title_en }, blurb: { he: s.blurb_he, en: s.blurb_en },
+    glyph: s.glyph, hue: s.hue, price: s.price, capacity: s.capacity, startsAt: new Date(s.starts_at).toISOString(),
+    ...(taken === undefined ? {} : { left: Math.max(0, s.capacity - taken) }),
+  });
+  const ticketView = (t) => ({
+    id: Number(t.id), code: t.code, price: t.price, boughtAt: new Date(t.created_at).toISOString(),
+    canSell: new Date(t.starts_at).getTime() > now().getTime(),
+    show: showView({ id: t.show_id, slug: t.slug, title_he: t.title_he, title_en: t.title_en, blurb_he: t.blurb_he, blurb_en: t.blurb_en,
+      glyph: t.glyph, hue: t.hue, price: t.show_price, capacity: t.capacity, starts_at: t.starts_at }),
+  });
+  const TICKET_SELECT = `SELECT t.id, t.code, t.price, t.created_at, s.id AS show_id, s.slug, s.title_he, s.title_en, s.blurb_he, s.blurb_en,
+                                s.glyph, s.hue, s.price AS show_price, s.capacity, s.starts_at
+                         FROM tickets t JOIN shows s ON s.id=t.show_id`;
+  const newCode = () => {
+    const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', b = crypto.randomBytes(8);
+    const c = Array.from(b, (x) => a[x % a.length]).join('');
+    return `NP-${c.slice(0, 4)}-${c.slice(4)}`;
+  };
+
+  // top up with a click; the balance can never go above WALLET_MAX
+  app.post('/api/wallet/topup', requireAuth, wrap(async (req, res) => {
+    const amount = req.body.amount;
+    if (!Number.isInteger(amount) || amount < 1 || amount > WALLET_MAX) fail(400, 'invalid_amount');
+    const { rows: [u] } = await q('UPDATE users SET balance=balance+$1 WHERE id=$2 AND balance+$1<=$3 RETURNING balance', [amount, req.user.id, WALLET_MAX]);
+    if (!u) {
+      const { rows: [cur] } = await q('SELECT balance FROM users WHERE id=$1', [req.user.id]);
+      fail(409, 'wallet_limit', { max: WALLET_MAX, balance: cur.balance });
+    }
+    res.json({ balance: u.balance, max: WALLET_MAX });
+  }));
+
+  app.get('/api/shows', wrap(async (req, res) => {
+    const { rows } = await q(
+      `SELECT s.*, (SELECT count(*)::int FROM tickets t WHERE t.show_id=s.id AND t.status='valid') AS taken
+       FROM shows s WHERE s.starts_at>$1 ORDER BY s.starts_at, s.id`, [now()]);
+    res.json({ shows: rows.map((s) => showView(s, s.taken)), maxPerShow: MAX_TICKETS_PER_SHOW, walletMax: WALLET_MAX });
+  }));
+
+  app.post('/api/shows/:id/tickets', requireAuth, wrap(async (req, res) => {
+    const id = parseId(req.params.id);
+    const out = await tx(async (c) => {
+      // lock order is always user, then show (or ticket), so concurrent buys and sell-backs cannot deadlock
+      const { rows: [u] } = await c.query('SELECT balance FROM users WHERE id=$1 FOR UPDATE', [req.user.id]);
+      if (!u) fail(401, 'unauthenticated');
+      const { rows: [s] } = await c.query('SELECT * FROM shows WHERE id=$1 FOR UPDATE', [id]);
+      if (!s) fail(404, 'not_found');
+      if (new Date(s.starts_at).getTime() <= now().getTime()) fail(409, 'show_over');
+      const { rows: [k] } = await c.query(
+        "SELECT count(*)::int AS total, (count(*) FILTER (WHERE user_id=$2))::int AS mine FROM tickets WHERE show_id=$1 AND status='valid'", [id, req.user.id]);
+      if (k.total >= s.capacity) fail(409, 'sold_out');
+      if (k.mine >= MAX_TICKETS_PER_SHOW) fail(409, 'ticket_limit', { max: MAX_TICKETS_PER_SHOW });
+      if (u.balance < s.price) fail(409, 'insufficient_funds', { balance: u.balance, price: s.price });
+      let ticketId = null;
+      for (let i = 0; i < 5 && !ticketId; i++) {
+        const ins = await c.query(
+          'INSERT INTO tickets(code,user_id,show_id,price) VALUES($1,$2,$3,$4) ON CONFLICT (code) DO NOTHING RETURNING id', [newCode(), req.user.id, id, s.price]);
+        if (ins.rows[0]) ticketId = ins.rows[0].id;
+      }
+      if (!ticketId) fail(500, 'internal');
+      const { rows: [{ balance }] } = await c.query('UPDATE users SET balance=balance-$1 WHERE id=$2 RETURNING balance', [s.price, req.user.id]);
+      const { rows: [t] } = await c.query(`${TICKET_SELECT} WHERE t.id=$1`, [ticketId]);
+      return { ticket: ticketView(t), balance };
+    });
+    res.status(201).json(out);
+  }));
+
+  app.get('/api/tickets', requireAuth, wrap(async (req, res) => {
+    const { rows } = await q(`${TICKET_SELECT} WHERE t.user_id=$1 AND t.status='valid' ORDER BY s.starts_at, t.id LIMIT 200`, [req.user.id]);
+    res.json({ tickets: rows.map(ticketView) });
+  }));
+
+  // sell back: full refund of what was paid, until the show starts
+  app.delete('/api/tickets/:id', requireAuth, wrap(async (req, res) => {
+    const id = parseId(req.params.id);
+    const out = await tx(async (c) => {
+      await c.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [req.user.id]);
+      const { rows: [t] } = await c.query(
+        'SELECT t.id, t.price, t.status, s.starts_at FROM tickets t JOIN shows s ON s.id=t.show_id WHERE t.id=$1 AND t.user_id=$2 FOR UPDATE OF t', [id, req.user.id]);
+      if (!t) fail(404, 'not_found');
+      if (t.status !== 'valid') fail(409, 'already_sold');
+      if (new Date(t.starts_at).getTime() <= now().getTime()) fail(409, 'show_started');
+      await c.query("UPDATE tickets SET status='sold', sold_at=now() WHERE id=$1", [id]);
+      const { rows: [{ balance }] } = await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2 RETURNING balance', [t.price, req.user.id]);
+      return { refunded: t.price, balance };
+    });
+    res.json(out);
+  }));
+
   // ---- admin (is_admin users only)
   const requireAdmin = [requireAuth, (req, res, next) => (req.user.is_admin ? next() : next(new HttpError(403, 'forbidden')))];
   const adminView = (r) => ({ ...view(r), user: { name: r.user_name, username: r.user_username } });
@@ -294,7 +393,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
   // admin: user management
   app.get('/api/admin/users', requireAdmin, wrap(async (req, res) => {
     const { rows } = await q(
-      `SELECT u.id, u.username, u.name, u.is_admin, u.created_at,
+      `SELECT u.id, u.username, u.name, u.is_admin, u.balance, u.created_at,
               (SELECT count(*)::int FROM reservations r WHERE r.user_id=u.id AND r.status='active' AND r.slot_start>$1) AS upcoming
        FROM users u ORDER BY u.id LIMIT 1000`, [now()]);
     res.json({ users: rows.map((u) => ({ ...publicUser(u), createdAt: new Date(u.created_at).toISOString(), upcoming: u.upcoming })) });
@@ -329,7 +428,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
       catch (e) { if (e.code === '23505') fail(409, 'username_taken'); throw e; }
       if (b.newPassword !== undefined) await q('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [id, id === Number(req.user.id) ? req.sessionHash : '']);
     }
-    const { rows: [u] } = await q('SELECT id, username, name, is_admin, created_at FROM users WHERE id=$1', [id]);
+    const { rows: [u] } = await q('SELECT id, username, name, is_admin, balance, created_at FROM users WHERE id=$1', [id]);
     res.json({ user: publicUser(u) });
   }));
 

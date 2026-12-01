@@ -69,7 +69,7 @@ test('edit name, username and role; invalid input and conflicts are refused', op
   const a = await newAdmin(), u = await newUser('Old Name'), other = await newUser('Other');
   const r = await a.patch(`/api/admin/users/${u.id}`, { name: '  New   Name ', username: 'NewUser', isAdmin: true });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.user, { id: u.id, username: 'newuser', name: 'New Name', isAdmin: true });
+  assert.deepEqual(r.body.user, { id: u.id, username: 'newuser', name: 'New Name', isAdmin: true, balance: 0 });
   assert.equal((await u.get('/api/me')).body.user.isAdmin, true); // the user's existing session sees the new role
   const bad = async (body, status, code) => { const x = await a.patch(`/api/admin/users/${other.id}`, body); assert.equal(x.status, status, JSON.stringify(body)); assert.equal(x.body.error, code); };
   await bad({ name: '' }, 400, 'invalid_name');
