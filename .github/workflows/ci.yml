@@ -89,15 +89,20 @@ jobs:
       - name: Image tags
         id: tags
         run: |
-          GHCR="ghcr.io/${GITHUB_REPOSITORY,,}/${{ matrix.service }}"
-          TAGS="$GHCR:latest"$'\n'"$GHCR:${GITHUB_SHA}"
+          # the version is the service's own <service>/VERSION file (MAJOR.MINOR.PATCH); bump it to cut a release
+          VER="$(tr -d '[:space:]' < "${{ matrix.service }}/VERSION")"
+          if ! echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::${{ matrix.service }}/VERSION must look like 1.2.3, got '$VER'"; exit 1
+          fi
+          # one tag set per registry: 1.2.3, 1.2, latest, and sha-abc1234 (never moves)
+          tagset() { echo "$1:$VER"; echo "$1:${VER%.*}"; echo "$1:latest"; echo "$1:sha-${GITHUB_SHA::7}"; }
+          TAGS="$(tagset "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nipo-${{ matrix.service }}")"   # e.g. ghcr.io/omerswork1/nipo-api
           if [ "$PUSH" = "true" ] && [ "$DH_READY" = "true" ]; then
-            HUB="${DH_USER,,}/nipo-${{ matrix.service }}"   # e.g. youruser/nipo-api
-            TAGS="$TAGS"$'\n'"$HUB:latest"$'\n'"$HUB:${GITHUB_SHA::7}"
+            TAGS="$TAGS"$'\n'"$(tagset "${DH_USER,,}/nipo-${{ matrix.service }}")"             # e.g. youruser/nipo-api
           elif [ "$PUSH" = "true" ]; then
             echo "::warning::DOCKERHUB_USERNAME / DOCKERHUB_TOKEN secrets are not set, skipping Docker Hub"
           fi
-          { echo 'list<<EOF'; echo "$TAGS"; echo 'EOF'; } >> "$GITHUB_OUTPUT"
+          { echo "version=$VER"; echo 'list<<EOF'; echo "$TAGS"; echo 'EOF'; } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         if: env.PUSH == 'true'
@@ -115,5 +120,9 @@ jobs:
           context: ./${{ matrix.service }}
           push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.tags.outputs.list }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,scope=${{ matrix.service }},mode=max

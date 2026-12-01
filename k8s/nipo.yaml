@@ -18,9 +18,10 @@ spec:
   template:
     metadata: {labels: {app: nipo-api}}
     spec:
+      imagePullSecrets: [{name: ghcr-pull}]   # kubectl create secret docker-registry ghcr-pull --docker-server=ghcr.io --docker-username=omerswork1 --docker-password=<PAT with read:packages>
       containers:
         - name: api
-          image: ghcr.io/OWNER/REPO/api:latest
+          image: ghcr.io/omerswork1/nipo-api:1.0.0
           ports: [{containerPort: 3000}]
           env:
             - {name: PG_SSL, value: "true"}
@@ -53,9 +54,10 @@ spec:
   template:
     metadata: {labels: {app: nipo-frontend}}
     spec:
+      imagePullSecrets: [{name: ghcr-pull}]
       containers:
         - name: frontend
-          image: ghcr.io/OWNER/REPO/frontend:latest
+          image: ghcr.io/omerswork1/nipo-frontend:1.0.0
           ports: [{containerPort: 8080}]
           env: [{name: API_UPSTREAM, value: "http://api:3000"}]
           readinessProbe: {httpGet: {path: /healthz, port: 8080}}
