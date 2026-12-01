@@ -33,7 +33,7 @@ INSERT INTO shows (slug, title_he, title_en, blurb_he, blurb_en, glyph, hue, pri
 SELECT s.slug, s.title_he, s.title_en, s.blurb_he, s.blurb_en, s.glyph, s.hue, s.price, s.capacity,
        ((date_trunc('day', now() AT TIME ZONE 'Asia/Jerusalem') + make_interval(days => s.days, hours => s.hour)) AT TIME ZONE 'Asia/Jerusalem')
 FROM (VALUES
-  ('fisher-man',   'הדייג',                    'The Visher Man',            'עומד ליד המים מאז 2019. עוד לא תפס כלום. הערב הוא מדבר.', 'Standing by the water since 2019. Has not caught a thing. Tonight, he speaks.', 'FISH', 200,  60, 40,  3, 21),
+  ('fisher-man',   'איש הווישרים',                  'The Visher Man',            'עומד ליד המים מאז 2019. עוד לא תפס כלום. הערב הוא מדבר.', 'Standing by the water since 2019. Has not caught a thing. Tonight, he speaks.', 'FISH', 200,  60, 40,  3, 21),
   ('lebron',       'לברון ג''יימס: מופע חי',   'LeBron James Live',         'You are my sunshine. איש אחד, מיקרופון אחד, תו אחד ארוך מאוד.', 'You are my sunshine. One man, one microphone, one very long note.', 'LBJ',  40, 250, 20,  5, 22),
   ('kid-67',       'הילד של 67',               'The 67 Kid',                'שש. שבע. כל האולם עושה את התנועה. אף אחד לא זוכר למה.', 'Six. Seven. The whole room does the hands. Nobody remembers why.', '67',   270,  67, 67,  6, 21),
   ('skibidi',      'תזמורת סקיבידי',           'Skibidi Toilet Orchestra',  'שלושים נגנים, שירותים אחד, אפס הסברים.', 'Thirty players, one toilet, zero explanations.', 'SKBD', 150, 120, 30,  9, 22),
