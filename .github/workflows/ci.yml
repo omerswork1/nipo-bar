@@ -69,6 +69,7 @@ jobs:
 
   # build only the images whose folder changed; push only from main
   build:
+    name: build ${{ matrix.service }}
     needs: [changes, test-api]
     if: ${{ !cancelled() && needs.changes.outputs.services != '[]' && needs.test-api.result != 'failure' && needs.test-api.result != 'cancelled' }}
     runs-on: ubuntu-latest
@@ -81,35 +82,13 @@ jobs:
         service: ${{ fromJSON(needs.changes.outputs.services) }}
     env:
       PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      # Docker Hub is used only when both repository secrets exist (Settings > Secrets and variables > Actions)
-      DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+      DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}   # Docker Hub is used only when both secrets are set
       DH_READY: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0   # the patch number is counted from git history
-      - name: Image tags
-        id: tags
-        run: |
-          # <service>/VERSION holds MAJOR.MINOR (edit it to start a new line, e.g. 1.0 -> 1.1).
-          # PATCH is automatic: the number of commits that touched this service since VERSION last changed.
-          SVC="${{ matrix.service }}"
-          BASE="$(tr -d '[:space:]' < "$SVC/VERSION")"
-          if ! echo "$BASE" | grep -Eq '^[0-9]+\.[0-9]+$'; then
-            echo "::error::$SVC/VERSION must look like 1.0, got '$BASE'"; exit 1
-          fi
-          BASE_SHA="$(git log -1 --format=%H -- "$SVC/VERSION")"
-          PATCH="$(git rev-list --count "$BASE_SHA..HEAD" -- "$SVC")"
-          VER="$BASE.$PATCH"   # e.g. 1.0.7
-          # one tag set per registry: 1.2.3, 1.2, latest, and sha-abc1234 (never moves)
-          tagset() { echo "$1:$VER"; echo "$1:${VER%.*}"; echo "$1:latest"; echo "$1:sha-${GITHUB_SHA::7}"; }
-          TAGS="$(tagset "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nipo-${{ matrix.service }}")"   # e.g. ghcr.io/omerswork1/nipo-api
-          if [ "$PUSH" = "true" ] && [ "$DH_READY" = "true" ]; then
-            TAGS="$TAGS"$'\n'"$(tagset "${DH_USER,,}/nipo-${{ matrix.service }}")"             # e.g. youruser/nipo-api
-          elif [ "$PUSH" = "true" ]; then
-            echo "::warning::DOCKERHUB_USERNAME / DOCKERHUB_TOKEN secrets are not set, skipping Docker Hub"
-          fi
-          { echo "version=$VER"; echo 'list<<EOF'; echo "$TAGS"; echo 'EOF'; } >> "$GITHUB_OUTPUT"
+        with: {fetch-depth: 0}   # the patch number is counted from git history
+      - id: meta
+        run: bash .github/scripts/version.sh "${{ matrix.service }}"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         if: env.PUSH == 'true'
@@ -118,7 +97,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/login-action@v4
-        if: env.PUSH == 'true' && env.DH_READY == 'true'
+        if: steps.meta.outputs.dockerhub == 'true'
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -126,10 +105,7 @@ jobs:
         with:
           context: ./${{ matrix.service }}
           push: ${{ env.PUSH == 'true' }}
-          tags: ${{ steps.tags.outputs.list }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
-            org.opencontainers.image.revision=${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,scope=${{ matrix.service }},mode=max
