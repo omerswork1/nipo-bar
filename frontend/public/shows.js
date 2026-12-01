@@ -27,7 +27,7 @@
         h('p', null, bi(s.blurb.he, s.blurb.en)),
         h('div', { class: 'show-meta' }, h('span', null, whenOf(s.startsAt)),
           h('span', { class: 'left' + (few ? ' few' : '') }, soldOut ? bi('אזל', 'Sold out') : few ? bi('נשארו ' + s.left, s.left + ' left') : bi(num(s.left) + ' מקומות', num(s.left) + ' seats')))),
-      h('div', { class: 'show-buy' }, h('span', { class: 'price' }, num(s.price), h('small', null, bi('מטבעות', 'coins'))), btn));
+      h('div', { class: 'show-buy' }, h('span', { class: 'price' }, num(s.price), h('small', null, bi('ש"ח', 'NIS'))), btn));
   }
 
   function render() {
@@ -50,7 +50,7 @@
         h('a', { href: 'account.html' }, bi('לכרטיסים שלי', 'See my tickets'))));
     }).catch(function (e) {
       var c = N.errText(e.code);
-      if (e.code === 'insufficient_funds') c = h('span', null, c, ' ', h('a', { href: 'account.html' }, bi('להוספת מטבעות', 'Add coins')));
+      if (e.code === 'insufficient_funds') c = h('span', null, c, ' ', h('a', { href: 'account.html' }, bi('להוספת כסף', 'Add money')));
       N.say(msg, 'err', c);
     }).then(function () { state.busy = null; return load(); });
   }

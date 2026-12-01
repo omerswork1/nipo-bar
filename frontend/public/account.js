@@ -33,7 +33,7 @@
       h('div', { class: 'poster', style: '--h:' + s.hue }, h('b', null, s.glyph)),
       h('div', { class: 'stub' },
         h('h4', null, title(s)),
-        h('div', { class: 'row' }, h('span', null, whenOf(s.startsAt)), h('span', null, num(t.price) + ' ', bi('מטבעות', 'coins'))),
+        h('div', { class: 'row' }, h('span', null, whenOf(s.startsAt)), h('span', null, num(t.price) + ' ', bi('ש"ח', 'NIS'))),
         barcode(t.code), h('div', { class: 'code' }, t.code))));
     N.openDlg(tDlg);
   }
@@ -42,14 +42,14 @@
     var s = t.show;
     N.clear($('sell-sum'));
     $('sell-sum').appendChild(h('span', null,
-      bi('למכור את הכרטיס ל', 'Sell your ticket for '), title(s), bi(' ולקבל ' + num(t.price) + ' מטבעות בחזרה?', ' and get ' + num(t.price) + ' coins back?')));
+      bi('למכור את הכרטיס ל', 'Sell your ticket for '), title(s), bi(' ולקבל ' + num(t.price) + ' ש"ח בחזרה?', ' and get ' + num(t.price) + ' NIS back?')));
     N.say($('sell-msg'), '');
     var ok = $('sell-ok'); ok.disabled = false;
     ok.onclick = function () {
       ok.disabled = true;
       N.api('DELETE', '/tickets/' + t.id).then(function (r) {
         N.setBalance(r.balance); N.closeDlg(sDlg);
-        N.say($('me-msg'), 'ok', bi('הכרטיס נמכר. חזרו ' + num(r.refunded) + ' מטבעות', 'Ticket sold. ' + num(r.refunded) + ' coins refunded'));
+        N.say($('me-msg'), 'ok', bi('הכרטיס נמכר. חזרו ' + num(r.refunded) + ' ש"ח', 'Ticket sold. ' + num(r.refunded) + ' NIS refunded'));
         return load();
       }).catch(function (e) {
         N.say($('sell-msg'), 'err', N.errText(e.code)); ok.disabled = false;
@@ -67,7 +67,7 @@
 
   function topup(amount) {
     N.api('POST', '/wallet/topup', { amount: amount }).then(function (r) {
-      N.setBalance(r.balance); N.say($('me-msg'), 'ok', bi('נוספו ' + num(amount) + ' מטבעות', num(amount) + ' coins added'));
+      N.setBalance(r.balance); N.say($('me-msg'), 'ok', bi('נוספו ' + num(amount) + ' ש"ח', num(amount) + ' NIS added'));
     }).catch(function (e) { N.say($('me-msg'), 'err', N.errText(e.code)); });
   }
 
@@ -78,7 +78,7 @@
     });
     btns.push(h('button', { class: 'btn', type: 'button', disabled: room <= 0, onclick: function () { topup(room); } }, bi('מילוי עד ' + num(MAX), 'Fill to ' + num(MAX))));
     return h('div', { class: 'card' }, h('h3', null, bi('הארנק שלי', 'My wallet')),
-      h('div', { class: 'wallet-bal' }, h('b', null, num(bal)), h('small', null, bi('מטבעות', 'coins'))),
+      h('div', { class: 'wallet-bal' }, h('b', null, num(bal)), h('small', null, bi('ש"ח', 'NIS'))),
       h('p', { class: 'wallet-note' }, bi('כסף מדומה, לא אמיתי. אפשר להחזיק עד ' + num(MAX) + '.', 'Fake money, not real. You can hold up to ' + num(MAX) + '.')),
       h.apply(null, ['div', { class: 'topups' }].concat(btns)));
   }

@@ -53,8 +53,8 @@
     internal: ['משהו השתבש אצלנו. נסו שוב', 'Something went wrong on our side. Try again'],
     closed: ['הבר סגור בלילה הזה', 'The bar is closed that night'],
     invalid_amount: ['סכום לא תקין', 'Invalid amount'],
-    wallet_limit: ['הארנק מלא: אפשר להחזיק עד 1,000 מטבעות', 'Wallet is full: the limit is 1,000 coins'],
-    insufficient_funds: ['אין מספיק מטבעות. אפשר להוסיף בלחיצה אחת', 'Not enough coins. Topping up takes one click'],
+    wallet_limit: ['הארנק מלא: אפשר להחזיק עד 1,000 ש"ח', 'Wallet is full: the limit is 1,000 NIS'],
+    insufficient_funds: ['אין מספיק כסף בארנק. אפשר להוסיף בלחיצה אחת', 'Not enough money in the wallet. Topping up takes one click'],
     sold_out: ['אזלו הכרטיסים להופעה הזו', 'This show is sold out'],
     ticket_limit: ['אפשר לקנות עד 4 כרטיסים לכל הופעה', 'You can buy up to 4 tickets per show'],
     show_over: ['ההופעה כבר התחילה', 'That show has already started'],
@@ -199,7 +199,7 @@
     var bal = $('bal');
     if (bal) { // wallet chip: also the link to the personal page
       bal.hidden = !state.user;
-      if (state.user) bal.replaceChildren(h('b', null, new Intl.NumberFormat('en').format(state.user.balance || 0)), h('small', null, bi('מטבעות', 'coins')));
+      if (state.user) bal.replaceChildren(h('b', null, new Intl.NumberFormat('en').format(state.user.balance || 0)), h('small', null, bi('ש"ח', 'NIS')));
     }
     acctBtn.className = 'acct' + (state.user ? ' in' : '');
     if (state.user) acctBtn.textContent = state.user.name; else acctBtn.replaceChildren(bi('התחברות', 'Log in'));
