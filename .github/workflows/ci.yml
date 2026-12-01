@@ -86,14 +86,21 @@ jobs:
       DH_READY: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the patch number is counted from git history
       - name: Image tags
         id: tags
         run: |
-          # the version is the service's own <service>/VERSION file (MAJOR.MINOR.PATCH); bump it to cut a release
-          VER="$(tr -d '[:space:]' < "${{ matrix.service }}/VERSION")"
-          if ! echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::${{ matrix.service }}/VERSION must look like 1.2.3, got '$VER'"; exit 1
+          # <service>/VERSION holds MAJOR.MINOR (edit it to start a new line, e.g. 1.0 -> 1.1).
+          # PATCH is automatic: the number of commits that touched this service since VERSION last changed.
+          SVC="${{ matrix.service }}"
+          BASE="$(tr -d '[:space:]' < "$SVC/VERSION")"
+          if ! echo "$BASE" | grep -Eq '^[0-9]+\.[0-9]+$'; then
+            echo "::error::$SVC/VERSION must look like 1.0, got '$BASE'"; exit 1
           fi
+          BASE_SHA="$(git log -1 --format=%H -- "$SVC/VERSION")"
+          PATCH="$(git rev-list --count "$BASE_SHA..HEAD" -- "$SVC")"
+          VER="$BASE.$PATCH"   # e.g. 1.0.7
           # one tag set per registry: 1.2.3, 1.2, latest, and sha-abc1234 (never moves)
           tagset() { echo "$1:$VER"; echo "$1:${VER%.*}"; echo "$1:latest"; echo "$1:sha-${GITHUB_SHA::7}"; }
           TAGS="$(tagset "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nipo-${{ matrix.service }}")"   # e.g. ghcr.io/omerswork1/nipo-api
