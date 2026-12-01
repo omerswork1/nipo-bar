@@ -302,8 +302,10 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
 
   app.post('/api/shows/:id/tickets', requireAuth, wrap(async (req, res) => {
     const id = parseId(req.params.id);
+    const qty = req.body.quantity === undefined ? 1 : req.body.quantity;
+    if (!Number.isInteger(qty) || qty < 1 || qty > MAX_TICKETS_PER_SHOW) fail(400, 'invalid_quantity', { max: MAX_TICKETS_PER_SHOW });
     const out = await tx(async (c) => {
-      // lock order is always user, then show (or ticket), so concurrent buys and sell-backs cannot deadlock
+      // lock order is always user, then show (or tickets), so concurrent buys and sell-backs cannot deadlock
       const { rows: [u] } = await c.query('SELECT balance FROM users WHERE id=$1 FOR UPDATE', [req.user.id]);
       if (!u) fail(401, 'unauthenticated');
       const { rows: [s] } = await c.query('SELECT * FROM shows WHERE id=$1 FOR UPDATE', [id]);
@@ -311,19 +313,27 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
       if (new Date(s.starts_at).getTime() <= now().getTime()) fail(409, 'show_over');
       const { rows: [k] } = await c.query(
         "SELECT count(*)::int AS total, (count(*) FILTER (WHERE user_id=$2))::int AS mine FROM tickets WHERE show_id=$1 AND status='valid'", [id, req.user.id]);
-      if (k.total >= s.capacity) fail(409, 'sold_out');
-      if (k.mine >= MAX_TICKETS_PER_SHOW) fail(409, 'ticket_limit', { max: MAX_TICKETS_PER_SHOW });
-      if (u.balance < s.price) fail(409, 'insufficient_funds', { balance: u.balance, price: s.price });
-      let ticketId = null;
-      for (let i = 0; i < 5 && !ticketId; i++) {
-        const ins = await c.query(
-          'INSERT INTO tickets(code,user_id,show_id,price) VALUES($1,$2,$3,$4) ON CONFLICT (code) DO NOTHING RETURNING id', [newCode(), req.user.id, id, s.price]);
-        if (ins.rows[0]) ticketId = ins.rows[0].id;
+      const left = s.capacity - k.total;
+      if (left <= 0) fail(409, 'sold_out');
+      if (qty > left) fail(409, 'not_enough_seats', { left });
+      if (k.mine + qty > MAX_TICKETS_PER_SHOW) fail(409, 'ticket_limit', { max: MAX_TICKETS_PER_SHOW, mine: k.mine });
+      const cost = s.price * qty;
+      if (u.balance < cost) fail(409, 'insufficient_funds', { balance: u.balance, price: cost });
+      const ids = [];
+      for (let n = 0; n < qty; n++) {
+        let ticketId = null;
+        for (let i = 0; i < 5 && !ticketId; i++) {
+          const ins = await c.query(
+            'INSERT INTO tickets(code,user_id,show_id,price) VALUES($1,$2,$3,$4) ON CONFLICT (code) DO NOTHING RETURNING id', [newCode(), req.user.id, id, s.price]);
+          if (ins.rows[0]) ticketId = ins.rows[0].id;
+        }
+        if (!ticketId) fail(500, 'internal');
+        ids.push(ticketId);
       }
-      if (!ticketId) fail(500, 'internal');
-      const { rows: [{ balance }] } = await c.query('UPDATE users SET balance=balance-$1 WHERE id=$2 RETURNING balance', [s.price, req.user.id]);
-      const { rows: [t] } = await c.query(`${TICKET_SELECT} WHERE t.id=$1`, [ticketId]);
-      return { ticket: ticketView(t), balance };
+      const { rows: [{ balance }] } = await c.query('UPDATE users SET balance=balance-$1 WHERE id=$2 RETURNING balance', [cost, req.user.id]);
+      const { rows } = await c.query(`${TICKET_SELECT} WHERE t.id = ANY($1::bigint[]) ORDER BY t.id`, [ids]);
+      const tickets = rows.map(ticketView);
+      return { ticket: tickets[0], tickets, balance };
     });
     res.status(201).json(out);
   }));
@@ -333,21 +343,32 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     res.json({ tickets: rows.map(ticketView) });
   }));
 
-  // sell back: full refund of what was paid, until the show starts
-  app.delete('/api/tickets/:id', requireAuth, wrap(async (req, res) => {
-    const id = parseId(req.params.id);
-    const out = await tx(async (c) => {
-      await c.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [req.user.id]);
-      const { rows: [t] } = await c.query(
-        'SELECT t.id, t.price, t.status, s.starts_at FROM tickets t JOIN shows s ON s.id=t.show_id WHERE t.id=$1 AND t.user_id=$2 FOR UPDATE OF t', [id, req.user.id]);
-      if (!t) fail(404, 'not_found');
-      if (t.status !== 'valid') fail(409, 'already_sold');
-      if (new Date(t.starts_at).getTime() <= now().getTime()) fail(409, 'show_started');
-      await c.query("UPDATE tickets SET status='sold', sold_at=now() WHERE id=$1", [id]);
-      const { rows: [{ balance }] } = await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2 RETURNING balance', [t.price, req.user.id]);
-      return { refunded: t.price, balance };
+  // sell back: full refund of what was paid, until the show starts. All the given tickets are sold or none are.
+  async function sellTickets(userId, ids) {
+    return tx(async (c) => {
+      await c.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [userId]);
+      const { rows } = await c.query(
+        `SELECT t.id, t.price, t.status, s.starts_at FROM tickets t JOIN shows s ON s.id=t.show_id
+         WHERE t.id = ANY($1::bigint[]) AND t.user_id=$2 ORDER BY t.id FOR UPDATE OF t`, [ids, userId]);
+      if (rows.length !== ids.length) fail(404, 'not_found');
+      if (rows.some((t) => t.status !== 'valid')) fail(409, 'already_sold');
+      if (rows.some((t) => new Date(t.starts_at).getTime() <= now().getTime())) fail(409, 'show_started');
+      await c.query("UPDATE tickets SET status='sold', sold_at=now() WHERE id = ANY($1::bigint[])", [ids]);
+      const refunded = rows.reduce((sum, t) => sum + t.price, 0);
+      const { rows: [{ balance }] } = await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2 RETURNING balance', [refunded, userId]);
+      return { sold: rows.length, refunded, balance };
     });
-    res.json(out);
+  }
+
+  app.delete('/api/tickets/:id', requireAuth, wrap(async (req, res) => {
+    res.json(await sellTickets(req.user.id, [parseId(req.params.id)]));
+  }));
+
+  app.post('/api/tickets/sell', requireAuth, wrap(async (req, res) => {
+    const ids = req.body.ids;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 || new Set(ids).size !== ids.length
+        || !ids.every((x) => Number.isSafeInteger(x) && x > 0)) fail(400, 'invalid_ids');
+    res.json(await sellTickets(req.user.id, ids));
   }));
 
   // ---- admin (is_admin users only)

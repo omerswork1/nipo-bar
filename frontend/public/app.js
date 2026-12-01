@@ -56,7 +56,10 @@
     wallet_limit: ['הארנק מלא: אפשר להחזיק עד 1,000 ש"ח', 'Wallet is full: the limit is 1,000 NIS'],
     insufficient_funds: ['אין מספיק כסף בארנק. אפשר להוסיף בלחיצה אחת', 'Not enough money in the wallet. Topping up takes one click'],
     sold_out: ['אזלו הכרטיסים להופעה הזו', 'This show is sold out'],
-    ticket_limit: ['אפשר לקנות עד 4 כרטיסים לכל הופעה', 'You can buy up to 4 tickets per show'],
+    ticket_limit: ['אפשר להחזיק עד 4 כרטיסים לכל הופעה', 'You can hold up to 4 tickets per show'],
+    not_enough_seats: ['אין מספיק מקומות פנויים לכמות הזו', 'Not enough seats left for that many tickets'],
+    invalid_quantity: ['כמות לא תקינה', 'Invalid quantity'],
+    invalid_ids: ['בחירה לא תקינה', 'Invalid selection'],
     show_over: ['ההופעה כבר התחילה', 'That show has already started'],
     show_started: ['ההופעה כבר התחילה ואי אפשר למכור את הכרטיס', 'The show has started, so the ticket cannot be sold back'],
     already_sold: ['הכרטיס כבר נמכר', 'That ticket was already sold'],
@@ -139,8 +142,13 @@
       .then(function () { btn.disabled = false; });
   });
 
+  // the name goes to the personal page (wallet and tickets); the gear opens account settings
   acctBtn.addEventListener('click', function () {
     if (!state.user) return showAuth('login');
+    if (/account\.html$/.test(location.pathname)) window.scrollTo({ top: 0 }); else location.href = 'account.html';
+  });
+  if ($('settings')) $('settings').addEventListener('click', function () {
+    if (!state.user) return;
     $('acc-name').value = state.user.name; $('acc-username').value = state.user.username;
     ['acc-cur', 'acc-new', 'acc-del'].forEach(function (i) { $(i).value = ''; });
     say($('acc-msg'), ''); openDlg(accDlg);
@@ -196,6 +204,7 @@
   // ---- rendering
   function renderAcct() {
     var al = $('adminlink'); if (al) al.hidden = !(state.user && state.user.isAdmin); // only admins see the link
+    var gear = $('settings'); if (gear) gear.hidden = !state.user;
     var bal = $('bal');
     if (bal) { // wallet chip: also the link to the personal page
       bal.hidden = !state.user;

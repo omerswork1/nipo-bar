@@ -178,3 +178,55 @@ test('deleting a user removes their tickets', opts, async () => {
   await pool.query('DELETE FROM users WHERE id=$1', [u.id]);
   assert.equal((await pool.query('SELECT count(*)::int n FROM tickets')).rows[0].n, 0);
 });
+
+test('several tickets can be bought at once, for the total price, all or nothing', opts, async () => {
+  const show = await newShow({ price: 100, capacity: 5 }), u = await newUser(1000);
+  const r = await u.post(`/api/shows/${show}/tickets`, { quantity: 3 });
+  assert.equal(r.status, 201); assert.equal(r.body.balance, 700);
+  assert.equal(r.body.tickets.length, 3); assert.equal(new Set(r.body.tickets.map((t) => t.code)).size, 3);
+  assert.equal(r.body.ticket.id, r.body.tickets[0].id);
+  assert.equal((await u.get('/api/tickets')).body.tickets.length, 3);
+  // 3 held, 4 is the limit: 2 more is refused and nothing changes
+  const over = await u.post(`/api/shows/${show}/tickets`, { quantity: 2 });
+  assert.equal(over.status, 409); assert.equal(over.body.error, 'ticket_limit'); assert.equal(over.body.mine, 3);
+  assert.equal((await pool.query('SELECT balance FROM users WHERE id=$1', [u.id])).rows[0].balance, 700);
+  assert.equal((await u.post(`/api/shows/${show}/tickets`, { quantity: 1 })).status, 201);
+});
+
+test('bad quantities, too few seats and too little money refuse the whole order', opts, async () => {
+  const show = await newShow({ price: 100, capacity: 2 }), u = await newUser(1000);
+  for (const quantity of [0, 5, -1, 1.5, '2', null]) {
+    const x = await u.post(`/api/shows/${show}/tickets`, { quantity });
+    assert.equal(x.status, 400, String(quantity)); assert.equal(x.body.error, 'invalid_quantity');
+  }
+  const seats = await u.post(`/api/shows/${show}/tickets`, { quantity: 3 });
+  assert.equal(seats.status, 409); assert.equal(seats.body.error, 'not_enough_seats'); assert.equal(seats.body.left, 2);
+  const poor = await newUser(250), big = await newShow({ price: 100, capacity: 10 });
+  const m = await poor.post(`/api/shows/${big}/tickets`, { quantity: 3 });
+  assert.equal(m.status, 409); assert.equal(m.body.error, 'insufficient_funds'); assert.equal(m.body.price, 300);
+  assert.equal((await pool.query('SELECT count(*)::int n FROM tickets')).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT balance FROM users WHERE id=$1', [poor.id])).rows[0].balance, 250);
+});
+
+test('several tickets can be sold back at once; any problem sells none', opts, async () => {
+  const a = await newShow({ price: 40 }), b = await newShow({ price: 60 }), u = await newUser(1000), other = await newUser(1000);
+  const ta = (await u.post(`/api/shows/${a}/tickets`, { quantity: 3 })).body.tickets;
+  const tb = (await u.post(`/api/shows/${b}/tickets`)).body.ticket;
+  const foreign = (await other.post(`/api/shows/${a}/tickets`)).body.ticket;
+  assert.equal((await u.post('/api/tickets/sell', { ids: [ta[0].id, foreign.id] })).status, 404); // not all theirs: nothing sells
+  assert.equal((await u.get('/api/tickets')).body.tickets.length, 4);
+  for (const ids of [[], 'x', [1, 1], [0], [1.5], [ta[0].id, '2'], Array.from({ length: 51 }, (_, i) => i + 1)]) {
+    const x = await u.post('/api/tickets/sell', { ids });
+    assert.equal(x.status, 400, JSON.stringify(ids)); assert.equal(x.body.error, 'invalid_ids');
+  }
+  assert.equal((await client().post('/api/tickets/sell', { ids: [ta[0].id] })).status, 401);
+  const before = (await pool.query('SELECT balance FROM users WHERE id=$1', [u.id])).rows[0].balance; // 1000-120-60
+  const r = await u.post('/api/tickets/sell', { ids: [ta[0].id, ta[1].id, tb.id] });
+  assert.equal(r.status, 200); assert.equal(r.body.sold, 3); assert.equal(r.body.refunded, 140); assert.equal(r.body.balance, before + 140);
+  assert.deepEqual((await u.get('/api/tickets')).body.tickets.map((t) => t.id), [ta[2].id]);
+  const again = await u.post('/api/tickets/sell', { ids: [ta[0].id, ta[2].id] });
+  assert.equal(again.status, 409); assert.equal(again.body.error, 'already_sold');
+  assert.equal((await u.get('/api/tickets')).body.tickets.length, 1); // the valid one was not sold with the bad batch
+  await pool.query("UPDATE shows SET starts_at='2026-11-30T19:00:00Z' WHERE id=$1", [a]);
+  assert.equal((await u.post('/api/tickets/sell', { ids: [ta[2].id] })).body.error, 'show_started');
+});

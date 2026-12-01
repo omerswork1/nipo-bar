@@ -25,6 +25,7 @@
     <a href="admin.html" id="adminlink" hidden><span data-he>ניהול</span><span data-en>Admin</span></a>
     <a class="bal" id="bal" href="account.html" hidden></a>
     <button class="acct" id="acct" type="button"><span data-he>התחברות</span><span data-en>Log in</span></button>
+    <button class="gear" id="settings" type="button" aria-label="Account settings" title="Account settings" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <div class="themepick" id="themepick">
       <button class="theme" id="theme" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Theme"><i></i><span data-he></span><span data-en></span></button>
       <div class="tp-menu" role="menu" hidden>
@@ -39,7 +40,7 @@
 <main id="top">
   <section id="mypage" style="padding-top:64px">
     <h2><span data-he>האזור האישי</span><span data-en>My page</span></h2>
-    <p class="page-intro"><span data-he>הארנק והכרטיסים שלכם במקום אחד. לשינוי פרטי החשבון לחצו על השם שלכם למעלה.</span><span data-en>Your wallet and tickets in one place. To edit your account details, click your name above.</span></p>
+    <p class="page-intro"><span data-he>הארנק והכרטיסים שלכם במקום אחד. לשינוי פרטי החשבון, החלפת סיסמה והתנתקות לחצו על כפתור ההגדרות למעלה.</span><span data-en>Your wallet and tickets in one place. To edit your account, change your password or log out, use the settings button above.</span></p>
     <p id="me-msg" class="msg" role="status" aria-live="polite"></p>
     <div id="me-root"></div>
   </section>
@@ -93,6 +94,7 @@
   <button class="dlg-x" type="button" data-close aria-label="Close">&times;</button>
   <h3 id="sell-title"><span data-he>מכירת כרטיס</span><span data-en>Sell ticket</span></h3>
   <p class="sell-sum" id="sell-sum"></p>
+  <div id="sell-list"></div>
   <div class="dlg-actions">
     <button class="btn danger-fill" id="sell-ok" type="button"><span data-he>כן, למכור</span><span data-en>Yes, sell it</span></button>
     <button class="btn ghost" type="button" data-close><span data-he>ביטול</span><span data-en>Keep it</span></button>
