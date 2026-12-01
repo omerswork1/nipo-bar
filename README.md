@@ -28,3 +28,5 @@ Versions: each service has a `VERSION` file holding `MAJOR.MINOR` (`1.0`). CI ad
 Shows and tickets: `/shows.html` lists shows (seeded by `db/migrations/004_shows_tickets.sql`, dated relative to the day the database is created). Logged-in users get a fake wallet (top-ups are one click, balance capped at 1000 NIS), buy up to 4 tickets per show (several at once), and see them grouped by show on `/account.html` (the user name in the header goes there; the gear button opens account settings), where tickets can be sold back, one or several at once, for a full refund until the show starts. Existing databases need `db/migrations/004_shows_tickets.sql` applied by hand.
 
 Admins also get a Tickets tab on `/admin.html`: tickets grouped by buyer and show, a status filter, search by user and by show, and "Refund..." for all or some of a group (returns the price to the buyer's wallet, works even after the show started). Existing databases need `db/migrations/005_ticket_cancelled.sql` applied by hand.
+
+More shows are in `db/migrations/006_more_shows.sql` (apply it by hand to an existing database).
