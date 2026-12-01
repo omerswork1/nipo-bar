@@ -28,7 +28,7 @@ async function newUser(balance = 0) {
   const c = client(); const username = `t${++seq}_${Date.now()}`;
   const r = await c.post('/api/auth/register', { username, name: 'Dana', password: 'password123' });
   assert.equal(r.status, 201);
-  c.id = r.body.user.id;
+  c.id = r.body.user.id; c.username = username;
   if (balance) await pool.query('UPDATE users SET balance=$2 WHERE id=$1', [c.id, balance]);
   return c;
 }
@@ -257,4 +257,35 @@ test('admin can list tickets and cancel one, which refunds the buyer and frees t
   await pool.query("UPDATE shows SET starts_at='2026-11-30T19:00:00Z' WHERE id=$1", [late.show.id]);
   assert.equal((await u.del(`/api/tickets/${late.id}`)).status, 409);
   assert.equal((await admin.del(`/api/admin/tickets/${late.id}`)).status, 200);
+});
+
+test('admin can refund several tickets of several users at once, or none; and search tickets', opts, async () => {
+  const a = await newShow({ price: 40 }), b = await newShow({ price: 60 });
+  const u = await newUser(500), v = await newUser(500);
+  const admin = await newUser(0); await pool.query('UPDATE users SET is_admin=true WHERE id=$1', [admin.id]);
+  const ua = (await u.post(`/api/shows/${a}/tickets`, { quantity: 3 })).body.tickets;
+  const vb = (await v.post(`/api/shows/${b}/tickets`, { quantity: 2 })).body.tickets;
+  assert.equal((await u.post('/api/admin/tickets/refund', { ids: [ua[0].id] })).status, 403);
+  assert.equal((await client().post('/api/admin/tickets/refund', { ids: [ua[0].id] })).status, 401);
+  for (const ids of [[], 'x', [1, 1], [0], [1.5], Array.from({ length: 201 }, (_, i) => i + 1)]) {
+    const x = await admin.post('/api/admin/tickets/refund', { ids });
+    assert.equal(x.status, 400, JSON.stringify(ids)); assert.equal(x.body.error, 'invalid_ids');
+  }
+  assert.equal((await admin.post('/api/admin/tickets/refund', { ids: [ua[0].id, 99999999] })).status, 404); // one unknown: nothing happens
+  assert.equal((await u.get('/api/tickets')).body.tickets.length, 3);
+  const r = await admin.post('/api/admin/tickets/refund', { ids: [ua[0].id, ua[1].id, vb[0].id] });
+  assert.equal(r.status, 200); assert.equal(r.body.cancelled, 3); assert.equal(r.body.refunded, 140);
+  const bal = async (x) => (await pool.query('SELECT balance FROM users WHERE id=$1', [x.id])).rows[0].balance;
+  assert.equal(await bal(u), 500 - 120 + 80); assert.equal(await bal(v), 500 - 120 + 60);
+  const again = await admin.post('/api/admin/tickets/refund', { ids: [ua[2].id, ua[0].id] });
+  assert.equal(again.status, 409); assert.equal(again.body.error, 'already_sold');
+  assert.equal((await u.get('/api/tickets')).body.tickets.length, 1); // ua[2] was not touched by the failed batch
+  // search by user (name or username) and by show title, wildcards are literal
+  const findUser = async (text) => (await admin.get(`/api/admin/tickets?status=valid&user=${encodeURIComponent(text)}`)).body.tickets;
+  assert.ok((await findUser(u.username)).every((x) => x.user.username === u.username));
+  assert.equal((await findUser(u.username)).length, 1);
+  assert.equal((await findUser('%')).length, 0);
+  assert.equal((await findUser('no-such-person')).length, 0);
+  assert.ok((await admin.get(`/api/admin/tickets?title=${encodeURIComponent('T')}&show=${b}`)).body.tickets.every((x) => x.show.id === b));
+  assert.equal((await admin.get(`/api/admin/tickets?title=${encodeURIComponent('zzzz-none')}`)).body.tickets.length, 0);
 });

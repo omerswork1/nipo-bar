@@ -459,6 +459,13 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     const add = (sql, v) => { vals.push(v); where.push(sql.replace('?', `$${vals.length}`)); };
     if (['valid', 'sold', 'cancelled'].includes(req.query.status)) add('t.status = ?', req.query.status);
     if (req.query.show !== undefined) add('t.show_id = ?', parseId(String(req.query.show)));
+    const like = (v) => `%${String(v).trim().slice(0, 80).replace(/[\\%_]/g, '\\$&')}%`;
+    if (typeof req.query.user === 'string' && req.query.user.trim()) {
+      vals.push(like(req.query.user)); where.push(`(u.name ILIKE $${vals.length} OR u.username ILIKE $${vals.length})`);
+    }
+    if (typeof req.query.title === 'string' && req.query.title.trim()) {
+      vals.push(like(req.query.title)); where.push(`(s.title_he ILIKE $${vals.length} OR s.title_en ILIKE $${vals.length})`);
+    }
     const { rows } = await q(
       `SELECT t.id, t.code, t.price, t.status, t.created_at, u.name AS user_name, u.username AS user_username,
               s.id AS show_id, s.title_he, s.title_en, s.starts_at
@@ -475,20 +482,31 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     });
   }));
 
-  // cancel a ticket and refund the buyer (allowed even after the show started)
+  // cancel tickets and refund their buyers (allowed even after the show started). All of them or none.
+  async function refundTickets(ids) {
+    return tx(async (c) => {
+      const { rows: owners } = await c.query('SELECT DISTINCT user_id FROM tickets WHERE id = ANY($1::bigint[]) ORDER BY user_id', [ids]);
+      for (const o of owners) await c.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [o.user_id]); // users in id order, then tickets
+      const { rows } = await c.query('SELECT id, user_id, price, status FROM tickets WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE', [ids]);
+      if (rows.length !== ids.length) fail(404, 'not_found');
+      if (rows.some((t) => t.status !== 'valid')) fail(409, 'already_sold');
+      await c.query("UPDATE tickets SET status='cancelled', sold_at=now() WHERE id = ANY($1::bigint[])", [ids]);
+      const perUser = new Map();
+      for (const t of rows) perUser.set(t.user_id, (perUser.get(t.user_id) || 0) + t.price);
+      for (const [uid, sum] of perUser) await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2', [sum, uid]);
+      return { ok: true, cancelled: rows.length, refunded: rows.reduce((n, t) => n + t.price, 0) };
+    });
+  }
+
   app.delete('/api/admin/tickets/:id', requireAdmin, wrap(async (req, res) => {
-    const id = parseId(req.params.id);
-    const { rows: [owner] } = await q('SELECT user_id FROM tickets WHERE id=$1', [id]);
-    if (!owner) fail(404, 'not_found');
-    res.json(await tx(async (c) => {
-      await c.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [owner.user_id]);
-      const { rows: [t] } = await c.query('SELECT price, status FROM tickets WHERE id=$1 FOR UPDATE', [id]);
-      if (!t) fail(404, 'not_found');
-      if (t.status !== 'valid') fail(409, 'already_sold');
-      await c.query("UPDATE tickets SET status='cancelled', sold_at=now() WHERE id=$1", [id]);
-      await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2', [t.price, owner.user_id]);
-      return { ok: true, refunded: t.price };
-    }));
+    res.json(await refundTickets([parseId(req.params.id)]));
+  }));
+
+  app.post('/api/admin/tickets/refund', requireAdmin, wrap(async (req, res) => {
+    const ids = req.body.ids;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 200 || new Set(ids).size !== ids.length
+        || !ids.every((x) => Number.isSafeInteger(x) && x > 0)) fail(400, 'invalid_ids');
+    res.json(await refundTickets(ids));
   }));
 
   app.delete('/api/admin/users/:id', requireAdmin, wrap(async (req, res) => {

@@ -9,6 +9,7 @@
 <script src="theme.js"></script>
 <link rel="stylesheet" href="site.css">
 <link rel="stylesheet" href="reserve.css">
+<link rel="stylesheet" href="shows.css">
 <style>
 body::before{display:none}
 .adm{max-width:1100px;margin-inline:auto;padding:48px 32px 96px}
@@ -69,6 +70,18 @@ table.res .acts{display:flex;gap:8px}
     <div class="dlg-actions"><button class="btn" id="edit-save" type="submit"><span data-he>שמירה</span><span data-en>Save</span></button></div>
     <p id="edit-msg" class="msg" role="alert"></p>
   </form>
+</dialog>
+
+<dialog id="refunddlg" aria-labelledby="refund-title">
+  <button class="dlg-x" type="button" data-close aria-label="Close">&times;</button>
+  <h3 id="refund-title"><span data-he>החזר כרטיסים</span><span data-en>Refund tickets</span></h3>
+  <p class="sell-sum" id="refund-sum"></p>
+  <div class="pick-list" id="refund-list"></div>
+  <div class="dlg-actions">
+    <button class="btn danger-fill" id="refund-ok" type="button"><span data-he>כן, להחזיר</span><span data-en>Yes, refund</span></button>
+    <button class="btn ghost" type="button" data-close><span data-he>ביטול</span><span data-en>Keep them</span></button>
+  </div>
+  <p id="refund-msg" class="msg" role="alert"></p>
 </dialog>
 
 <dialog id="userdlg" aria-labelledby="user-title">

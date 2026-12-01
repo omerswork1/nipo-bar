@@ -36,7 +36,8 @@
     invalid_admin: ['ערך הרשאה לא תקין', 'Invalid role value'],
     cannot_delete_self: ['אי אפשר למחוק את החשבון שלך מכאן', 'You cannot delete your own account here'],
     cannot_demote_self: ['אי אפשר להסיר הרשאות ניהול מעצמך', 'You cannot remove your own admin role'],
-    already_sold: ['הכרטיס כבר לא פעיל', 'That ticket is no longer active'],
+    already_sold: ['אחד הכרטיסים כבר לא פעיל', 'One of the tickets is no longer active'],
+    invalid_ids: ['בחירה לא תקינה', 'Invalid selection'],
     internal: ['שגיאה בשרת', 'Server error'],
   };
   function errText(code) { var e = ERR[code] || ERR.internal; return bi(e[0], e[1]); }
@@ -57,7 +58,7 @@
   var night = function (n) { return new Date(n + 'T12:00:00Z'); };
   var dayLabel = function (n) { return bi(fDay.he.format(night(n)), fDay.en.format(night(n))); };
 
-  var state = { user: null, rows: [], users: [], tickets: [], shows: [], tStatus: 'valid', tShow: '', tab: 'reservations', when: 'upcoming', status: '', night: '' };
+  var state = { user: null, rows: [], users: [], tickets: [], tStatus: 'valid', tUser: '', tTitle: '', tab: 'reservations', when: 'upcoming', status: '', night: '' };
   var fDate = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' });
   var root = $('root'), msg = $('msg'), dlg = $('editdlg');
 
@@ -91,8 +92,10 @@
     return h('div', { class: 'tabs', role: 'tablist' }, tab('reservations', 'הזמנות', 'Reservations'), tab('users', 'משתמשים', 'Users'), tab('tickets', 'כרטיסים', 'Tickets'));
   }
   function render() {
+    var ae = document.activeElement, keep = ae && ae.id && root.contains(ae) ? { id: ae.id, at: ae.selectionStart } : null; // keep typing in the search boxes
     $('logout').hidden = false; clear(root); root.appendChild(tabsEl());
     if (state.tab === 'users') renderUsers(); else if (state.tab === 'tickets') renderTickets(); else renderReservations();
+    if (keep) { var el = $(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.at, keep.at); } catch (e) {} } }
   }
   function renderReservations() {
     var L = function (he, en) { return document.documentElement.lang === 'en' ? en : he; };
@@ -134,48 +137,106 @@
       .catch(fail);
   }
 
-  // ---- tickets
+  // ---- tickets: grouped by buyer and show, searchable, refund all or some of a group
   var STATUS = { valid: ['פעיל', 'Active', 'ok'], sold: ['נמכר חזרה', 'Sold back', ''], cancelled: ['בוטל', 'Cancelled', ''] };
   var fStamp = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   var langKey = function () { return document.documentElement.lang === 'en' ? 'en' : 'he'; };
+  var nis = function () { return bi('ש"ח', 'NIS'); };
+  var count = function (n) { return bi(n === 1 ? 'כרטיס אחד' : n + ' כרטיסים', n === 1 ? '1 ticket' : n + ' tickets'); };
+  var rdlg = $('refunddlg'), searchTimer = null;
+
   function loadTickets() {
     var qs = [];
     if (state.tStatus) qs.push('status=' + state.tStatus);
-    if (state.tShow) qs.push('show=' + state.tShow);
-    return api('GET', '/admin/tickets' + (qs.length ? '?' + qs.join('&') : '')).then(function (r) { state.tickets = r.tickets; state.shows = r.shows; render(); }).catch(fail);
+    if (state.tUser.trim()) qs.push('user=' + encodeURIComponent(state.tUser.trim()));
+    if (state.tTitle.trim()) qs.push('title=' + encodeURIComponent(state.tTitle.trim()));
+    return api('GET', '/admin/tickets' + (qs.length ? '?' + qs.join('&') : '')).then(function (r) { state.tickets = r.tickets; render(); }).catch(fail);
+  }
+  function groupTickets() {
+    var by = {}, out = [];
+    state.tickets.forEach(function (t) {
+      var k = t.user.username + '|' + t.show.id + '|' + t.status, g = by[k];
+      if (!g) { g = by[k] = { user: t.user, show: t.show, status: t.status, tickets: [], total: 0 }; out.push(g); }
+      g.tickets.push(t); g.total += t.price;
+    });
+    return out;
+  }
+  function searchField(id, he, en, key) {
+    var input = h('input', { id: id, type: 'search', value: state[key], autocomplete: 'off', maxlength: '80', oninput: function () {
+      state[key] = input.value; clearTimeout(searchTimer); searchTimer = setTimeout(loadTickets, 300);
+    } });
+    return h('div', { class: 'field' }, h('label', { for: id }, bi(he, en)), input);
   }
   function renderTickets() {
     var L = function (he, en) { return langKey() === 'en' ? en : he; };
-    var shows = [['', L('הכל', 'All')]].concat(state.shows.map(function (s) { return [String(s.id), s.title[langKey()] + ' · ' + fStamp.format(new Date(s.startsAt))]; }));
+    var groups = groupTickets();
     var bar = h('div', { class: 'bar' },
       h('div', { class: 'field' }, h('label', { for: 'f-tstatus' }, bi('סטטוס', 'Status')), select('f-tstatus', [['valid', L('פעילים', 'Active')], ['sold', L('נמכרו חזרה', 'Sold back')], ['cancelled', L('בוטלו', 'Cancelled')], ['', L('הכל', 'All')]], state.tStatus, function (v) { state.tStatus = v; load(); })),
-      h('div', { class: 'field' }, h('label', { for: 'f-tshow' }, bi('הופעה', 'Show')), select('f-tshow', shows, state.tShow, function (v) { state.tShow = v; load(); })),
+      searchField('f-tuser', 'חיפוש משתמש', 'Search user', 'tUser'),
+      searchField('f-ttitle', 'חיפוש הופעה', 'Search show', 'tTitle'),
       h('button', { class: 'btn ghost small', type: 'button', onclick: load }, bi('רענון', 'Refresh')),
-      h('span', { class: 'count' }, bi(state.tickets.length + ' כרטיסים', state.tickets.length + ' tickets')));
+      h('span', { class: 'count' }, bi(groups.length + ' קבוצות · ' + state.tickets.length + ' כרטיסים', groups.length + ' groups · ' + state.tickets.length + ' tickets')));
     var tbody = h('tbody');
-    state.tickets.forEach(function (t) {
-      var st = STATUS[t.status], active = t.status === 'valid';
+    groups.forEach(function (g) {
+      var st = STATUS[g.status], active = g.status === 'valid', n = g.tickets.length;
       tbody.appendChild(h('tr', { class: active ? '' : 'off' },
-        h('td', { dir: 'ltr' }, t.code),
-        h('td', null, h('div', { class: 'who' }, h('span', null, bi(t.show.title.he, t.show.title.en)), h('small', { dir: 'ltr' }, fStamp.format(new Date(t.show.startsAt))))),
-        h('td', null, h('div', { class: 'who' }, h('span', null, t.user.name), h('small', { dir: 'ltr' }, t.user.username))),
-        h('td', null, String(t.price), ' ', bi('ש"ח', 'NIS')),
-        h('td', { dir: 'ltr' }, fStamp.format(new Date(t.boughtAt))),
+        h('td', null, h('div', { class: 'who' }, h('span', null, bi(g.show.title.he, g.show.title.en)), h('small', { dir: 'ltr' }, fStamp.format(new Date(g.show.startsAt))))),
+        h('td', null, h('div', { class: 'who' }, h('span', null, g.user.name), h('small', { dir: 'ltr' }, g.user.username))),
+        h('td', null, h('div', { class: 'who' }, h('span', null, count(n)), h('small', { dir: 'ltr' }, g.tickets.map(function (t) { return t.code; }).join(', ')))),
+        h('td', null, String(g.total), ' ', nis()),
         h('td', null, h('span', { class: 'pill' + (st[2] ? ' ' + st[2] : '') }, bi(st[0], st[1]))),
         h('td', null, h('div', { class: 'acts' },
-          h('button', { class: 'btn ghost small danger', type: 'button', disabled: !active, onclick: function () { cancelTicket(t); } }, bi('ביטול והחזר', 'Cancel & refund'))))));
+          h('button', { class: 'btn ghost small danger', type: 'button', disabled: !active, onclick: function () { askRefund(g); } }, n > 1 ? bi('החזר...', 'Refund...') : bi('ביטול והחזר', 'Cancel & refund'))))));
     });
-    var heads = [bi('קוד', 'Code'), bi('הופעה', 'Show'), bi('משתמש', 'User'), bi('מחיר', 'Price'), bi('נרכש', 'Bought'), bi('סטטוס', 'Status'), ''];
+    var heads = [bi('הופעה', 'Show'), bi('משתמש', 'User'), bi('כרטיסים', 'Tickets'), bi('סכום', 'Total'), bi('סטטוס', 'Status'), ''];
     var table = h('table', { class: 'res' }, h('thead', null, h.apply(null, ['tr', null].concat(heads.map(function (x) { return h('th', null, x); })))), tbody);
     root.appendChild(bar);
-    root.appendChild(state.tickets.length ? h('div', { class: 'tw' }, table) : h('p', { class: 'empty' }, bi('אין כרטיסים להצגה', 'No tickets to show')));
+    root.appendChild(groups.length ? h('div', { class: 'tw' }, table) : h('p', { class: 'empty' }, bi('אין כרטיסים להצגה', 'No tickets to show')));
   }
-  function cancelTicket(t) {
-    var en = langKey() === 'en', title = t.show.title[langKey()];
-    var q = en ? 'Cancel ticket ' + t.code + ' (' + title + ') and refund ' + t.price + ' NIS to ' + t.user.name + '?' : 'לבטל את הכרטיס ' + t.code + ' (' + title + ') ולהחזיר ' + t.price + ' ש"ח ל' + t.user.name + '?';
-    if (!confirm(q)) return;
-    api('DELETE', '/admin/tickets/' + t.id).then(load).then(function () { say(msg, 'ok', bi('הכרטיס בוטל והכסף הוחזר', 'Ticket cancelled and refunded')); }).catch(fail);
+
+  // refund dialog: choose which tickets of the group, see the total, confirm
+  function askRefund(g) {
+    var chosen = {}; g.tickets.forEach(function (t) { chosen[t.id] = true; });
+    var list = $('refund-list'), ok = $('refund-ok'), sum = $('refund-sum'), boxes = [], all = null;
+    clear(list); say($('refund-msg'), '');
+    function picked() { return g.tickets.filter(function (t) { return chosen[t.id]; }); }
+    function refresh() {
+      var p = picked(), total = p.reduce(function (a, t) { return a + t.price; }, 0);
+      clear(sum);
+      sum.appendChild(p.length
+        ? h('span', null, bi('להחזיר ', 'Refund '), count(p.length), bi(' ל' + g.user.name + ' (', ' to ' + g.user.name + ' ('), bi(g.show.title.he, g.show.title.en), bi(') בסך ' + total + ' ש"ח?', ') for ' + total + ' NIS?'))
+        : h('span', null, bi('בחרו כרטיסים', 'Choose tickets')));
+      ok.disabled = !p.length;
+      clear(ok); ok.appendChild(p.length > 1 ? bi('כן, להחזיר ' + p.length, 'Yes, refund ' + p.length) : bi('כן, להחזיר', 'Yes, refund'));
+      if (all) all.checked = p.length === g.tickets.length;
+    }
+    if (g.tickets.length > 1) {
+      all = h('input', { type: 'checkbox', checked: true, onchange: function () {
+        g.tickets.forEach(function (t) { chosen[t.id] = all.checked; }); boxes.forEach(function (b) { b.checked = all.checked; }); refresh();
+      } });
+      list.appendChild(h('label', { class: 'all' }, all, h('span', null, bi('כל הכרטיסים', 'All tickets'))));
+      g.tickets.forEach(function (t) {
+        var b = h('input', { type: 'checkbox', checked: true, onchange: function () { chosen[t.id] = b.checked; refresh(); } });
+        boxes.push(b);
+        list.appendChild(h('label', null, b, h('span', { class: 'c' }, t.code), h('span', { class: 'p' }, t.price + ' ', nis())));
+      });
+    }
+    refresh();
+    ok.onclick = function () {
+      var ids = picked().map(function (t) { return t.id; });
+      if (!ids.length) return;
+      ok.disabled = true;
+      api('POST', '/admin/tickets/refund', { ids: ids }).then(function (r) {
+        rdlg.close();
+        return load().then(function () { say(msg, 'ok', bi(r.cancelled + ' כרטיסים בוטלו, הוחזרו ' + r.refunded + ' ש"ח', r.cancelled + ' ticket(s) cancelled, ' + r.refunded + ' NIS refunded')); });
+      }).catch(function (x) {
+        say($('refund-msg'), 'err', errText(x.code)); ok.disabled = false;
+        if (x.code === 'already_sold' || x.code === 'not_found') load();
+      });
+    };
+    if (rdlg.showModal) rdlg.showModal(); else rdlg.setAttribute('open', '');
   }
+  rdlg.addEventListener('click', function (ev) { if (ev.target === rdlg) rdlg.close(); });
 
   // ---- users
   function loadUsers() { return api('GET', '/admin/users').then(function (r) { state.users = r.users; render(); }).catch(fail); }
