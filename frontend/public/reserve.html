@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#161513">
+<title>Reserve a table – Nipo Ashdod</title>
+<meta name="description" content="Reserve a table at Nipo, Ashdod.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Heebo:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="reserve.css">
+</head>
+<body>
+<header>
+  <a class="logo brand" href="index.html">NIPO</a>
+  <nav>
+    <a href="index.html"><span data-he>בית</span><span data-en>Home</span></a>
+    <a href="index.html#events"><span data-he>אירועים</span><span data-en>Events</span></a>
+    <a href="index.html#visit"><span data-he>הגעה</span><span data-en>Visit</span></a>
+    <button class="acct" id="acct" type="button"><span data-he>התחברות</span><span data-en>Log in</span></button>
+    <button class="lang" id="lang" type="button">EN</button>
+  </nav>
+</header>
+<main id="top">
+  <section id="reserve" style="padding-top:64px">
+    <h2><span data-he>הזמנת מקום</span><span data-en>Reserve a table</span></h2>
+    <p class="res-intro"><span data-he>בוחרים לילה ושעה, ואנחנו שומרים מקום. אפשר לשנות או לבטל בכל עת עד תחילת ההזמנה.</span><span data-en>Pick a night and a time and we hold a spot. You can change or cancel any time before it starts.</span></p>
+    <div id="res-root"></div>
+    <p id="res-msg" class="msg" role="status" aria-live="polite"></p>
+  </section>
+
+</main>
+<footer>
+  <span>© 2026 <bdi>Nipo Ashdod</bdi></span>
+  <span><span data-he>18+ · שתייה מוגזמת מזיקה</span><span data-en>18+ · Please drink responsibly</span></span>
+</footer>
+<dialog id="authdlg" aria-labelledby="auth-title">
+  <button class="dlg-x" type="button" data-close aria-label="Close">&times;</button>
+  <h3 id="auth-title"><span data-he>חשבון ניפו</span><span data-en>Nipo account</span></h3>
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tab-login" aria-selected="true"><span data-he>התחברות</span><span data-en>Log in</span></button>
+    <button type="button" role="tab" id="tab-register" aria-selected="false"><span data-he>חשבון חדש</span><span data-en>New account</span></button>
+  </div>
+  <form id="auth-form" novalidate>
+    <div class="field" id="auth-name-field" hidden><label for="auth-name"><span data-he>שם</span><span data-en>Name</span></label><input id="auth-name" maxlength="80" autocomplete="name"></div>
+    <div class="field"><label for="auth-username"><span data-he>שם משתמש</span><span data-en>Username</span></label><input id="auth-username" type="text" autocomplete="username" minlength="3" maxlength="64" autocapitalize="none" spellcheck="false" dir="ltr" required></div>
+    <div class="field"><label for="auth-pass"><span data-he>סיסמה</span><span data-en>Password</span></label><input id="auth-pass" type="password" minlength="8" maxlength="128" autocomplete="current-password" dir="ltr" required><small><span data-he>לפחות 8 תווים</span><span data-en>At least 8 characters</span></small></div>
+    <button class="btn" id="auth-submit" type="submit"><span data-he>התחברות</span><span data-en>Log in</span></button>
+    <p id="auth-msg" class="msg" role="alert"></p>
+  </form>
+</dialog>
+
+<dialog id="accdlg" aria-labelledby="acc-title">
+  <button class="dlg-x" type="button" data-close aria-label="Close">&times;</button>
+  <h3 id="acc-title"><span data-he>החשבון שלי</span><span data-en>My account</span></h3>
+  <form id="acc-form" novalidate>
+    <div class="field"><label for="acc-name"><span data-he>שם</span><span data-en>Name</span></label><input id="acc-name" maxlength="80" autocomplete="name"></div>
+    <div class="field"><label for="acc-username"><span data-he>שם משתמש</span><span data-en>Username</span></label><input id="acc-username" type="text" minlength="3" maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr"></div>
+    <div class="field"><label for="acc-new"><span data-he>סיסמה חדשה (אופציונלי)</span><span data-en>New password (optional)</span></label><input id="acc-new" type="password" minlength="8" maxlength="128" autocomplete="new-password" dir="ltr"></div>
+    <div class="field"><label for="acc-cur"><span data-he>סיסמה נוכחית</span><span data-en>Current password</span></label><input id="acc-cur" type="password" maxlength="128" autocomplete="current-password" dir="ltr"><small><span data-he>נדרשת רק לשינוי אימייל או סיסמה</span><span data-en>Only needed to change username or password</span></small></div>
+    <div class="dlg-actions">
+      <button class="btn" type="submit"><span data-he>שמירה</span><span data-en>Save</span></button>
+      <button class="btn ghost" id="acc-logout" type="button"><span data-he>התנתקות</span><span data-en>Log out</span></button>
+    </div>
+    <p id="acc-msg" class="msg" role="status" aria-live="polite"></p>
+  </form>
+  <hr class="dlg-sep">
+  <h3><span data-he>מחיקת חשבון</span><span data-en>Delete account</span></h3>
+  <div class="field"><label for="acc-del"><span data-he>הסיסמה שלך</span><span data-en>Your password</span></label><input id="acc-del" type="password" maxlength="128" autocomplete="current-password" dir="ltr"><small><span data-he>מוחק גם את כל ההזמנות</span><span data-en>Also deletes all your reservations</span></small></div>
+  <button class="btn ghost danger" id="acc-delete" type="button"><span data-he>מחיקת החשבון</span><span data-en>Delete my account</span></button>
+</dialog>
+
+<script>
+// language toggle
+(function(){
+  var root=document.documentElement,btn=document.getElementById('lang');
+  function set(l){
+    root.lang=l;root.dir=l==='he'?'rtl':'ltr';
+    btn.textContent=l==='he'?'EN':'עב';
+    try{localStorage.setItem('nipo-lang',l)}catch(e){}
+  }
+  var saved;try{saved=localStorage.getItem('nipo-lang')}catch(e){}
+  if(saved==='en')set('en');
+  btn.addEventListener('click',function(){set(root.lang==='he'?'en':'he')});
+})();
+</script>
+<script src="app.js" defer></script>
+</body>
+</html>

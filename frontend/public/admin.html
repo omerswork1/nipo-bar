@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Nipo admin</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Heebo:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="reserve.css">
+<style>
+body::before{display:none}
+.adm{max-width:1100px;margin-inline:auto;padding:48px 32px 96px}
+.adm h1{font-size:32px;font-weight:500;margin-bottom:24px}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:16px}
+.bar .field{margin:0;min-width:140px}
+.count{margin-inline-start:auto;color:var(--muted);font-size:14px}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+table.res{width:100%;border-collapse:collapse;font-size:15px;min-width:760px}
+table.res th{text-align:start;font-weight:500;color:var(--muted);font-size:13px;padding:12px 16px;border-bottom:1px solid var(--line)}
+table.res td{padding:12px 16px;border-bottom:1px solid var(--line);vertical-align:middle}
+table.res tr:last-child td{border-bottom:0}
+table.res tr.off td{opacity:.55}
+table.res td.num{color:var(--muted)}
+table.res .acts{display:flex;gap:8px}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;background:var(--raised);color:var(--soft)}
+.pill.ok{background:#41c0ad22;color:var(--teal)}
+.who{display:flex;flex-direction:column;line-height:1.35}
+.who small{color:var(--muted)}
+.login{max-width:420px}
+@media (max-width:820px){.adm{padding:32px 16px 64px}}
+</style>
+</head>
+<body>
+<header>
+  <a class="logo brand" href="index.html">NIPO</a>
+  <nav>
+    <span class="place" style="margin:0"><span data-he>ניהול הזמנות</span><span data-en>Admin</span></span>
+    <button class="acct in" id="logout" type="button" hidden><span data-he>התנתקות</span><span data-en>Log out</span></button>
+    <button class="lang" id="lang" type="button">EN</button>
+  </nav>
+</header>
+
+<main class="adm">
+  <h1><span data-he>כל ההזמנות</span><span data-en>All reservations</span></h1>
+  <div id="root"></div>
+  <p id="msg" class="msg" role="status" aria-live="polite"></p>
+</main>
+
+<dialog id="editdlg" aria-labelledby="edit-title">
+  <button class="dlg-x" type="button" data-close aria-label="Close">&times;</button>
+  <h3 id="edit-title"><span data-he>שינוי הזמנה</span><span data-en>Edit reservation</span></h3>
+  <p id="edit-who" class="place"></p>
+  <form id="edit-form">
+    <div class="field"><label for="edit-night"><span data-he>לילה</span><span data-en>Night</span></label><select id="edit-night"></select></div>
+    <div class="field"><label for="edit-time"><span data-he>שעה</span><span data-en>Time</span></label><select id="edit-time"></select></div>
+    <div class="dlg-actions"><button class="btn" id="edit-save" type="submit"><span data-he>שמירה</span><span data-en>Save</span></button></div>
+    <p id="edit-msg" class="msg" role="alert"></p>
+  </form>
+</dialog>
+
+<script>
+(function(){
+  var root=document.documentElement,btn=document.getElementById('lang');
+  function set(l){root.lang=l;root.dir=l==='he'?'rtl':'ltr';btn.textContent=l==='he'?'EN':'עב';try{localStorage.setItem('nipo-lang',l)}catch(e){}}
+  var saved;try{saved=localStorage.getItem('nipo-lang')}catch(e){}
+  if(saved==='en')set('en');
+  btn.addEventListener('click',function(){set(root.lang==='he'?'en':'he')});
+})();
+</script>
+<script src="admin.js" defer></script>
+</body>
+</html>

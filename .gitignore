@@ -1,0 +1,5 @@
+!.env.example
+*.log
+.env
+_old/
+node_modules/
