@@ -6,7 +6,7 @@ metadata: {name: nipo-db}
 type: Opaque
 stringData:
   ADMIN_USERNAME: admin
-  ADMIN_PASSWORD: ihatenippers67
+  ADMIN_PASSWORD: CHANGE_ME
   DATABASE_URL: postgres://nipo:CHANGE_ME@your-rds-endpoint.rds.amazonaws.com:5432/nipo
 ---
 apiVersion: apps/v1
