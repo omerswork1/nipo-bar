@@ -1,6 +1,6 @@
 /* reservations, login and account dialogs. Same tokens as the page: quiet surfaces, one amber accent. */
 button.acct{height:32px;padding-inline:12px;background:var(--accent);border:1px solid var(--accent);border-radius:8px;color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:background-color .15s var(--ease)}
-button.acct:hover{background:#f0b254}
+button.acct:hover{background:var(--accent-hover)}
 button.acct.in{background:var(--card);border-color:var(--line-strong);color:var(--text);font-weight:500}
 button.acct.in:hover{background:var(--raised)}
 
@@ -35,7 +35,7 @@ html[dir=rtl] .field select{padding-inline-end:12px}
 button.btn{font:inherit;font-weight:600;cursor:pointer}
 button.btn.ghost{font-weight:500}
 button.btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
-button.btn.danger{color:var(--coral);border-color:#ef6a5066}
+button.btn.danger{color:var(--coral);border-color:color-mix(in srgb,var(--coral) 40%,transparent)}
 
 .mine{list-style:none;display:flex;flex-direction:column;gap:12px}
 .mine li{display:flex;flex-direction:column;gap:8px;padding:16px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
