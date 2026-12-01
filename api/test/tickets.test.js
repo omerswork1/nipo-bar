@@ -230,3 +230,31 @@ test('several tickets can be sold back at once; any problem sells none', opts, a
   await pool.query("UPDATE shows SET starts_at='2026-11-30T19:00:00Z' WHERE id=$1", [a]);
   assert.equal((await u.post('/api/tickets/sell', { ids: [ta[2].id] })).body.error, 'show_started');
 });
+
+test('admin can list tickets and cancel one, which refunds the buyer and frees the seat', opts, async () => {
+  const show = await newShow({ price: 90, capacity: 1 }), u = await newUser(500), v = await newUser(500);
+  const admin = await newUser(0); await pool.query('UPDATE users SET is_admin=true WHERE id=$1', [admin.id]);
+  const t = (await u.post(`/api/shows/${show}/tickets`)).body.ticket;
+  for (const [who, status] of [[client(), 401], [u, 403]]) {
+    assert.equal((await who.get('/api/admin/tickets')).status, status);
+    assert.equal((await who.del(`/api/admin/tickets/${t.id}`)).status, status);
+  }
+  const list = (await admin.get(`/api/admin/tickets?show=${show}`)).body;
+  assert.equal(list.tickets.length, 1); assert.equal(list.tickets[0].code, t.code); assert.equal(list.tickets[0].status, 'valid');
+  assert.ok(list.shows.some((s) => s.id === show));
+  assert.equal((await admin.get('/api/admin/tickets?status=sold')).body.tickets.filter((x) => x.show.id === show).length, 0);
+  assert.equal((await admin.get('/api/admin/tickets?show=abc')).status, 404);
+  const r = await admin.del(`/api/admin/tickets/${t.id}`);
+  assert.equal(r.status, 200); assert.equal(r.body.refunded, 90);
+  assert.equal((await pool.query('SELECT balance FROM users WHERE id=$1', [u.id])).rows[0].balance, 500);
+  assert.equal((await u.get('/api/tickets')).body.tickets.length, 0);
+  assert.equal((await admin.del(`/api/admin/tickets/${t.id}`)).body.error, 'already_sold');
+  assert.equal((await admin.del('/api/admin/tickets/999999')).status, 404);
+  assert.equal((await admin.get(`/api/admin/tickets?show=${show}&status=cancelled`)).body.tickets.length, 1);
+  assert.equal((await v.post(`/api/shows/${show}/tickets`)).status, 201); // the seat is free again
+  // after the show started the user cannot sell back, but an admin can still cancel and refund
+  const late = (await u.post(`/api/shows/${await newShow({ price: 50 })}/tickets`)).body.ticket;
+  await pool.query("UPDATE shows SET starts_at='2026-11-30T19:00:00Z' WHERE id=$1", [late.show.id]);
+  assert.equal((await u.del(`/api/tickets/${late.id}`)).status, 409);
+  assert.equal((await admin.del(`/api/admin/tickets/${late.id}`)).status, 200);
+});

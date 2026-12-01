@@ -453,6 +453,44 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     res.json({ user: publicUser(u) });
   }));
 
+  // admin: tickets
+  app.get('/api/admin/tickets', requireAdmin, wrap(async (req, res) => {
+    const where = [], vals = [];
+    const add = (sql, v) => { vals.push(v); where.push(sql.replace('?', `$${vals.length}`)); };
+    if (['valid', 'sold', 'cancelled'].includes(req.query.status)) add('t.status = ?', req.query.status);
+    if (req.query.show !== undefined) add('t.show_id = ?', parseId(String(req.query.show)));
+    const { rows } = await q(
+      `SELECT t.id, t.code, t.price, t.status, t.created_at, u.name AS user_name, u.username AS user_username,
+              s.id AS show_id, s.title_he, s.title_en, s.starts_at
+       FROM tickets t JOIN users u ON u.id=t.user_id JOIN shows s ON s.id=t.show_id
+       ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.starts_at, t.id LIMIT 500`, vals);
+    const { rows: shows } = await q('SELECT id, title_he, title_en, starts_at FROM shows ORDER BY starts_at, id');
+    res.json({
+      tickets: rows.map((t) => ({
+        id: Number(t.id), code: t.code, price: t.price, status: t.status, boughtAt: new Date(t.created_at).toISOString(),
+        user: { name: t.user_name, username: t.user_username },
+        show: { id: Number(t.show_id), title: { he: t.title_he, en: t.title_en }, startsAt: new Date(t.starts_at).toISOString() },
+      })),
+      shows: shows.map((s) => ({ id: Number(s.id), title: { he: s.title_he, en: s.title_en }, startsAt: new Date(s.starts_at).toISOString() })),
+    });
+  }));
+
+  // cancel a ticket and refund the buyer (allowed even after the show started)
+  app.delete('/api/admin/tickets/:id', requireAdmin, wrap(async (req, res) => {
+    const id = parseId(req.params.id);
+    const { rows: [owner] } = await q('SELECT user_id FROM tickets WHERE id=$1', [id]);
+    if (!owner) fail(404, 'not_found');
+    res.json(await tx(async (c) => {
+      await c.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [owner.user_id]);
+      const { rows: [t] } = await c.query('SELECT price, status FROM tickets WHERE id=$1 FOR UPDATE', [id]);
+      if (!t) fail(404, 'not_found');
+      if (t.status !== 'valid') fail(409, 'already_sold');
+      await c.query("UPDATE tickets SET status='cancelled', sold_at=now() WHERE id=$1", [id]);
+      await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2', [t.price, owner.user_id]);
+      return { ok: true, refunded: t.price };
+    }));
+  }));
+
   app.delete('/api/admin/users/:id', requireAdmin, wrap(async (req, res) => {
     const id = parseId(req.params.id);
     if (id === Number(req.user.id)) fail(409, 'cannot_delete_self');
