@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.4
+        image: mysql:5.7
         env:
           MYSQL_ROOT_PASSWORD: pw
           MYSQL_DATABASE: nipo
@@ -61,7 +61,7 @@ jobs:
           cache: npm
           cache-dependency-path: api/package-lock.json
       - name: Apply migrations
-        run: for f in db/migrations/*.sql; do mysql -h 127.0.0.1 -uroot -ppw nipo < "$f"; done
+        run: for f in db/migrations/*.sql; do mysql -h 127.0.0.1 -uroot -ppw --default-character-set=utf8mb4 nipo < "$f"; done
       - run: npm ci
         working-directory: api
       - run: npm test

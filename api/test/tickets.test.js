@@ -132,7 +132,7 @@ test('the last seat goes to exactly one buyer', opts, async () => {
   assert.equal(rs.filter((r) => r.status === 201).length, 2);
   assert.ok(rs.filter((r) => r.status !== 201).every((r) => r.body.error === 'sold_out'));
   assert.equal((await pool.query("SELECT count(*) n FROM tickets WHERE show_id=$1 AND status='valid'", [show])).rows[0].n, 2);
-  const spent = (await pool.query('SELECT CAST(sum(100-balance) AS SIGNED) s FROM users')).rows[0].s;
+  const spent = (await pool.query('SELECT CAST(sum(100 - CAST(balance AS SIGNED)) AS SIGNED) s FROM users')).rows[0].s;
   assert.equal(spent, 100); // only the two winners paid
 });
 

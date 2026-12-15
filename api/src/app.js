@@ -355,12 +355,11 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     return tx(async (c) => {
       const { rows: [u] } = await c.query('SELECT balance FROM users WHERE id=$1 FOR UPDATE', [userId]);
       if (!u) fail(401, 'unauthenticated');
-      const { rows } = await c.query(
-        `SELECT t.id, t.price, t.status, s.starts_at FROM tickets t JOIN shows s ON s.id=t.show_id
-         WHERE t.id IN ($1) AND t.user_id=$2 ORDER BY t.id FOR UPDATE OF t`, [ids, userId]);
+      const { rows } = await c.query('SELECT id, price, status, show_id FROM tickets WHERE id IN ($1) AND user_id=$2 ORDER BY id FOR UPDATE', [ids, userId]);
       if (rows.length !== ids.length) fail(404, 'not_found');
       if (rows.some((t) => t.status !== 'valid')) fail(409, 'already_sold');
-      if (rows.some((t) => new Date(t.starts_at).getTime() <= now().getTime())) fail(409, 'show_started');
+      const { rows: shows } = await c.query('SELECT starts_at FROM shows WHERE id IN ($1)', [[...new Set(rows.map((t) => t.show_id))]]);
+      if (shows.some((s) => new Date(s.starts_at).getTime() <= now().getTime())) fail(409, 'show_started');
       await c.query("UPDATE tickets SET status='sold', sold_at=now(3) WHERE id IN ($1)", [ids]);
       const refunded = rows.reduce((sum, t) => sum + t.price, 0);
       await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2', [refunded, userId]);
@@ -469,7 +468,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     if (req.query.show !== undefined) add('t.show_id = ?', parseId(String(req.query.show)));
     const like = (v) => `%${String(v).trim().slice(0, 80).replace(/[\\%_]/g, '\\$&')}%`;
     if (typeof req.query.user === 'string' && req.query.user.trim()) {
-      vals.push(like(req.query.user)); where.push(`(u.name LIKE $${vals.length} OR u.username COLLATE utf8mb4_0900_ai_ci LIKE $${vals.length})`);
+      vals.push(like(req.query.user)); where.push(`(u.name LIKE $${vals.length} OR u.username COLLATE utf8mb4_unicode_ci LIKE $${vals.length})`);
     }
     if (typeof req.query.title === 'string' && req.query.title.trim()) {
       vals.push(like(req.query.title)); where.push(`(s.title_he LIKE $${vals.length} OR s.title_en LIKE $${vals.length})`);

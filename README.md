@@ -6,7 +6,7 @@ Three services, one repo.
 |---|---|---|
 | `frontend/` | nginx + static site | bilingual site, login, reservations UI; proxies `/api` to the API |
 | `api/` | Node/Express | auth, accounts, reservations; the only thing that talks to the DB |
-| `db/` | MySQL 8.4 | schema in `db/migrations`; use RDS (MySQL) in production, set `DB_SSL=true` |
+| `db/` | MySQL 5.7 | schema in `db/migrations`; use RDS (MySQL 5.7 is end-of-life, so RDS charges for Extended Support) in production, set `DB_SSL=true` |
 
 Setup once: `cp .env.example .env` and fill in the passwords (`.env` is git-ignored; compose refuses to start without them).
 
@@ -29,4 +29,4 @@ Shows and tickets: `/shows.html` lists shows (seeded by `db/migrations/002_shows
 
 Admins also get a Tickets tab on `/admin.html`: tickets grouped by buyer and show, a status filter, search by user and by show, and "Refund..." for all or some of a group (returns the price to the buyer's wallet, works even after the show started).
 
-The database is MySQL (it used to be Postgres). `db/migrations/001_schema.sql` is the whole schema and `002_shows.sql` the starting shows. Data does not carry over from the old Postgres database; the compose volume is now `mysqldata`.
+The database is MySQL 5.7 (it used to be Postgres, then 8.4). `db/migrations/001_schema.sql` is the whole schema and `002_shows.sql` the starting shows. Data does not carry over from the old Postgres database; the compose volume is `mysqldata` (a 5.7 server cannot open an 8.4 data directory, so recreate it).

@@ -24,7 +24,7 @@ function createPool(url, { max = 10, ssl } = {}) {
     charset: 'utf8mb4', timezone: 'Z', decimalNumbers: true,   // dates are UTC, SUM() is a number
   });
   // every connection: UTC clock, and each statement sees the latest committed data (what the capacity locks rely on)
-  pool.pool.on('connection', (c) => c.query("SET time_zone='+00:00', SESSION transaction_isolation='READ-COMMITTED'"));
+  pool.pool.on('connection', (c) => { c.query("SET time_zone='+00:00'"); c.query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED'); });
   return {
     query: run(pool),
     async connect() { const c = await pool.getConnection(); return { query: run(c), release: () => c.release() }; },
