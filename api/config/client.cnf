@@ -1,0 +1,3 @@
+# the mariadb client library verifies server certs by default; mysql2 cannot turn that off, an option file can
+[client]
+ssl-verify-server-cert=0
