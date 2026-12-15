@@ -8,6 +8,7 @@ const SESSION_DAYS = 14;
 const MAX_ACTIVE_FUTURE = 10; // sanity cap per user (one per night anyway)
 const WALLET_MAX = 1000;       // fake money: top-ups stop at this balance
 const MAX_TICKETS_PER_SHOW = 4;
+const DUP = 'ER_DUP_ENTRY';    // MySQL: a unique index was violated
 
 class HttpError extends Error {
   constructor(status, code, extra) { super(code); this.status = status; this.code = code; this.extra = extra; }
@@ -67,7 +68,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     id: Number(r.id), slot: new Date(r.slot_start).toISOString(), night: r.night_str || r.night,
     status: r.status, canModify: r.status === 'active' && new Date(r.slot_start).getTime() > now().getTime(),
   });
-  const SELECT_RES = "SELECT id, slot_start, to_char(night,'YYYY-MM-DD') AS night_str, status";
+  const SELECT_RES = "SELECT id, slot_start, DATE_FORMAT(night,'%Y-%m-%d') AS night_str, status";
 
   // ---- health
   app.get('/api/livez', (req, res) => res.json({ ok: true }));
@@ -88,8 +89,9 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     const hash = await A.hashPassword(pw);
     let user;
     try {
-      ({ rows: [user] } = await q('INSERT INTO users(username,name,password_hash) VALUES($1,$2,$3) RETURNING id,username,name,balance', [username, name, hash]));
-    } catch (e) { if (e.code === '23505') fail(409, 'username_taken'); throw e; }
+      const ins = await q('INSERT INTO users(username,name,password_hash) VALUES($1,$2,$3)', [username, name, hash]);
+      user = { id: ins.insertId, username, name, balance: 0, is_admin: 0 };
+    } catch (e) { if (e.code === DUP) fail(409, 'username_taken'); throw e; }
     await startSession(res, user.id);
     res.status(201).json({ user: publicUser(user) });
   }));
@@ -145,9 +147,9 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     }
     if (!sets.length) return res.json({ user: publicUser(req.user) });
     vals.push(req.user.id);
-    let user;
-    try { ({ rows: [user] } = await q(`UPDATE users SET ${sets.join(',')} WHERE id=$${vals.length} RETURNING id,username,name,is_admin,balance`, vals)); }
-    catch (e) { if (e.code === '23505') fail(409, 'username_taken'); throw e; }
+    try { await q(`UPDATE users SET ${sets.join(',')} WHERE id=$${vals.length}`, vals); }
+    catch (e) { if (e.code === DUP) fail(409, 'username_taken'); throw e; }
+    const { rows: [user] } = await q('SELECT id,username,name,is_admin,balance FROM users WHERE id=$1', [req.user.id]);
     if (newHash) await q('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [req.user.id, req.sessionHash]);
     res.json({ user: publicUser(user) });
   }));
@@ -169,7 +171,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     const list = slots.nightSlots(night);
     if (!list.length) fail(404, 'closed');
     const { rows } = await q(
-      "SELECT slot_start, count(*)::int AS n FROM reservations WHERE status='active' AND slot_start = ANY($1::timestamptz[]) GROUP BY slot_start", [list]);
+      "SELECT slot_start, count(*) AS n FROM reservations WHERE status='active' AND slot_start IN ($1) GROUP BY slot_start", [list]);
     const taken = new Map(rows.map((r) => [new Date(r.slot_start).getTime(), r.n]));
     res.json({
       night, capacity: slots.CAPACITY,
@@ -186,23 +188,31 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     res.json({ reservations: rows.map(view) });
   }));
 
-  // take the per-slot lock, count, and run `write` — all inside one transaction so 3 is a hard cap
+  // take the per-slot lock, count, and run `write` — all inside one transaction so 3 is a hard cap.
+  // The lock is a MySQL named lock: held by this connection from before BEGIN until after COMMIT.
   async function withSlot(slotStart, excludeId, write) {
     const c = await pool.connect();
+    const lock = `nipo:slot:${Math.floor(slotStart.getTime() / 1000)}`;
+    let locked = false;
     try {
+      const { rows: [g] } = await c.query('SELECT GET_LOCK($1, 10) AS ok', [lock]);
+      if (g.ok !== 1) fail(503, 'busy');
+      locked = true;
       await c.query('BEGIN');
-      await c.query('SELECT pg_advisory_xact_lock($1)', [Math.floor(slotStart.getTime() / 1000)]);
       const { rows: [{ n }] } = await c.query(
-        "SELECT count(*)::int AS n FROM reservations WHERE slot_start=$1 AND status='active' AND id<>$2", [slotStart, excludeId]);
+        "SELECT count(*) AS n FROM reservations WHERE slot_start=$1 AND status='active' AND id<>$2", [slotStart, excludeId]);
       if (n >= slots.CAPACITY) fail(409, 'slot_full');
       const out = await write(c);
       await c.query('COMMIT');
       return out;
     } catch (e) {
       await c.query('ROLLBACK').catch(() => {});
-      if (e.code === '23505') throw new HttpError(409, 'already_booked_that_night');
+      if (e.code === DUP) throw new HttpError(409, 'already_booked_that_night');
       throw e;
-    } finally { c.release(); }
+    } finally {
+      if (locked) await c.query('SELECT RELEASE_LOCK($1)', [lock]).catch(() => {});
+      c.release();
+    }
   }
 
   const slotFromBody = (body) => {
@@ -213,11 +223,12 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
 
   app.post('/api/reservations', requireAuth, wrap(async (req, res) => {
     const r = slotFromBody(req.body);
-    const { rows: [{ n }] } = await q("SELECT count(*)::int AS n FROM reservations WHERE user_id=$1 AND status='active' AND slot_start>$2", [req.user.id, now()]);
+    const { rows: [{ n }] } = await q("SELECT count(*) AS n FROM reservations WHERE user_id=$1 AND status='active' AND slot_start>$2", [req.user.id, now()]);
     if (n >= MAX_ACTIVE_FUTURE) fail(409, 'too_many_reservations');
-    const row = await withSlot(r.slotStart, 0, async (c) =>
-      (await c.query(`INSERT INTO reservations(user_id,slot_start,night) VALUES($1,$2,$3) RETURNING id, slot_start, to_char(night,'YYYY-MM-DD') AS night_str, status`,
-        [req.user.id, r.slotStart, r.night])).rows[0]);
+    const row = await withSlot(r.slotStart, 0, async (c) => {
+      const ins = await c.query('INSERT INTO reservations(user_id,slot_start,night) VALUES($1,$2,$3)', [req.user.id, r.slotStart, r.night]);
+      return (await c.query(`${SELECT_RES} FROM reservations WHERE id=$1`, [ins.insertId])).rows[0];
+    });
     res.status(201).json({ reservation: view(row) });
   }));
 
@@ -234,10 +245,9 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     const row = await withSlot(r.slotStart, id, async (c) => {
       // re-check under the lock: it may have been cancelled meanwhile
       const upd = await c.query(
-        `UPDATE reservations SET slot_start=$1, night=$2, updated_at=now() WHERE id=$3 AND user_id=$4 AND status='active'
-         RETURNING id, slot_start, to_char(night,'YYYY-MM-DD') AS night_str, status`, [r.slotStart, r.night, id, req.user.id]);
-      if (!upd.rows[0]) fail(409, 'reservation_cancelled');
-      return upd.rows[0];
+        `UPDATE reservations SET slot_start=$1, night=$2, updated_at=now(3) WHERE id=$3 AND user_id=$4 AND status='active'`, [r.slotStart, r.night, id, req.user.id]);
+      if (!upd.rowCount) fail(409, 'reservation_cancelled');
+      return (await c.query(`${SELECT_RES} FROM reservations WHERE id=$1`, [id])).rows[0];
     });
     res.json({ reservation: view(row) });
   }));
@@ -248,9 +258,8 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     if (!cur) fail(404, 'not_found');
     if (cur.status === 'cancelled') return res.json({ reservation: view(cur) }); // idempotent
     if (new Date(cur.slot_start).getTime() <= now().getTime()) fail(409, 'reservation_in_past');
-    const { rows: [row] } = await q(
-      `UPDATE reservations SET status='cancelled', updated_at=now() WHERE id=$1 AND user_id=$2
-       RETURNING id, slot_start, to_char(night,'YYYY-MM-DD') AS night_str, status`, [id, req.user.id]);
+    await q("UPDATE reservations SET status='cancelled', updated_at=now(3) WHERE id=$1 AND user_id=$2", [id, req.user.id]);
+    const { rows: [row] } = await q(`${SELECT_RES} FROM reservations WHERE id=$1`, [id]);
     res.json({ reservation: view(row) });
   }));
 
@@ -285,17 +294,15 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
   app.post('/api/wallet/topup', requireAuth, wrap(async (req, res) => {
     const amount = req.body.amount;
     if (!Number.isInteger(amount) || amount < 1 || amount > WALLET_MAX) fail(400, 'invalid_amount');
-    const { rows: [u] } = await q('UPDATE users SET balance=balance+$1 WHERE id=$2 AND balance+$1<=$3 RETURNING balance', [amount, req.user.id, WALLET_MAX]);
-    if (!u) {
-      const { rows: [cur] } = await q('SELECT balance FROM users WHERE id=$1', [req.user.id]);
-      fail(409, 'wallet_limit', { max: WALLET_MAX, balance: cur.balance });
-    }
-    res.json({ balance: u.balance, max: WALLET_MAX });
+    const upd = await q('UPDATE users SET balance=balance+$1 WHERE id=$2 AND balance+$1<=$3', [amount, req.user.id, WALLET_MAX]);
+    const { rows: [cur] } = await q('SELECT balance FROM users WHERE id=$1', [req.user.id]);
+    if (!upd.rowCount) fail(409, 'wallet_limit', { max: WALLET_MAX, balance: cur.balance });
+    res.json({ balance: cur.balance, max: WALLET_MAX });
   }));
 
   app.get('/api/shows', wrap(async (req, res) => {
     const { rows } = await q(
-      `SELECT s.*, (SELECT count(*)::int FROM tickets t WHERE t.show_id=s.id AND t.status='valid') AS taken
+      `SELECT s.*, (SELECT count(*) FROM tickets t WHERE t.show_id=s.id AND t.status='valid') AS taken
        FROM shows s WHERE s.starts_at>$1 ORDER BY s.starts_at, s.id`, [now()]);
     res.json({ shows: rows.map((s) => showView(s, s.taken)), maxPerShow: MAX_TICKETS_PER_SHOW, walletMax: WALLET_MAX });
   }));
@@ -312,7 +319,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
       if (!s) fail(404, 'not_found');
       if (new Date(s.starts_at).getTime() <= now().getTime()) fail(409, 'show_over');
       const { rows: [k] } = await c.query(
-        "SELECT count(*)::int AS total, (count(*) FILTER (WHERE user_id=$2))::int AS mine FROM tickets WHERE show_id=$1 AND status='valid'", [id, req.user.id]);
+        "SELECT count(*) AS total, count(CASE WHEN user_id=$2 THEN 1 END) AS mine FROM tickets WHERE show_id=$1 AND status='valid'", [id, req.user.id]);
       const left = s.capacity - k.total;
       if (left <= 0) fail(409, 'sold_out');
       if (qty > left) fail(409, 'not_enough_seats', { left });
@@ -322,16 +329,16 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
       const ids = [];
       for (let n = 0; n < qty; n++) {
         let ticketId = null;
-        for (let i = 0; i < 5 && !ticketId; i++) {
-          const ins = await c.query(
-            'INSERT INTO tickets(code,user_id,show_id,price) VALUES($1,$2,$3,$4) ON CONFLICT (code) DO NOTHING RETURNING id', [newCode(), req.user.id, id, s.price]);
-          if (ins.rows[0]) ticketId = ins.rows[0].id;
+        for (let i = 0; i < 5 && !ticketId; i++) { // a code collision is a duplicate key: try another code
+          try { ticketId = (await c.query('INSERT INTO tickets(code,user_id,show_id,price) VALUES($1,$2,$3,$4)', [newCode(), req.user.id, id, s.price])).insertId; }
+          catch (e) { if (e.code !== DUP) throw e; }
         }
         if (!ticketId) fail(500, 'internal');
         ids.push(ticketId);
       }
-      const { rows: [{ balance }] } = await c.query('UPDATE users SET balance=balance-$1 WHERE id=$2 RETURNING balance', [cost, req.user.id]);
-      const { rows } = await c.query(`${TICKET_SELECT} WHERE t.id = ANY($1::bigint[]) ORDER BY t.id`, [ids]);
+      await c.query('UPDATE users SET balance=balance-$1 WHERE id=$2', [cost, req.user.id]);
+      const balance = u.balance - cost; // the row is locked, so this is exact
+      const { rows } = await c.query(`${TICKET_SELECT} WHERE t.id IN ($1) ORDER BY t.id`, [ids]);
       const tickets = rows.map(ticketView);
       return { ticket: tickets[0], tickets, balance };
     });
@@ -346,17 +353,18 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
   // sell back: full refund of what was paid, until the show starts. All the given tickets are sold or none are.
   async function sellTickets(userId, ids) {
     return tx(async (c) => {
-      await c.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [userId]);
+      const { rows: [u] } = await c.query('SELECT balance FROM users WHERE id=$1 FOR UPDATE', [userId]);
+      if (!u) fail(401, 'unauthenticated');
       const { rows } = await c.query(
         `SELECT t.id, t.price, t.status, s.starts_at FROM tickets t JOIN shows s ON s.id=t.show_id
-         WHERE t.id = ANY($1::bigint[]) AND t.user_id=$2 ORDER BY t.id FOR UPDATE OF t`, [ids, userId]);
+         WHERE t.id IN ($1) AND t.user_id=$2 ORDER BY t.id FOR UPDATE OF t`, [ids, userId]);
       if (rows.length !== ids.length) fail(404, 'not_found');
       if (rows.some((t) => t.status !== 'valid')) fail(409, 'already_sold');
       if (rows.some((t) => new Date(t.starts_at).getTime() <= now().getTime())) fail(409, 'show_started');
-      await c.query("UPDATE tickets SET status='sold', sold_at=now() WHERE id = ANY($1::bigint[])", [ids]);
+      await c.query("UPDATE tickets SET status='sold', sold_at=now(3) WHERE id IN ($1)", [ids]);
       const refunded = rows.reduce((sum, t) => sum + t.price, 0);
-      const { rows: [{ balance }] } = await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2 RETURNING balance', [refunded, userId]);
-      return { sold: rows.length, refunded, balance };
+      await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2', [refunded, userId]);
+      return { sold: rows.length, refunded, balance: u.balance + refunded };
     });
   }
 
@@ -374,7 +382,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
   // ---- admin (is_admin users only)
   const requireAdmin = [requireAuth, (req, res, next) => (req.user.is_admin ? next() : next(new HttpError(403, 'forbidden')))];
   const adminView = (r) => ({ ...view(r), user: { name: r.user_name, username: r.user_username } });
-  const ADMIN_SELECT = `SELECT r.id, r.slot_start, to_char(r.night,'YYYY-MM-DD') AS night_str, r.status, u.name AS user_name, u.username AS user_username
+  const ADMIN_SELECT = `SELECT r.id, r.slot_start, DATE_FORMAT(r.night,'%Y-%m-%d') AS night_str, r.status, u.name AS user_name, u.username AS user_username
                         FROM reservations r JOIN users u ON u.id=r.user_id`;
 
   app.get('/api/admin/reservations', requireAdmin, wrap(async (req, res) => {
@@ -397,8 +405,8 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     if (new Date(cur.slot_start).getTime() <= now().getTime()) fail(409, 'reservation_in_past');
     if (new Date(cur.slot_start).getTime() !== r.slotStart.getTime()) {
       await withSlot(r.slotStart, id, async (c) => {
-        const upd = await c.query("UPDATE reservations SET slot_start=$1, night=$2, updated_at=now() WHERE id=$3 AND status='active' RETURNING id", [r.slotStart, r.night, id]);
-        if (!upd.rows[0]) fail(409, 'reservation_cancelled');
+        const upd = await c.query("UPDATE reservations SET slot_start=$1, night=$2, updated_at=now(3) WHERE id=$3 AND status='active'", [r.slotStart, r.night, id]);
+        if (!upd.rowCount) fail(409, 'reservation_cancelled');
       });
     }
     const { rows: [row] } = await q(`${ADMIN_SELECT} WHERE r.id=$1`, [id]);
@@ -415,7 +423,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
   app.get('/api/admin/users', requireAdmin, wrap(async (req, res) => {
     const { rows } = await q(
       `SELECT u.id, u.username, u.name, u.is_admin, u.balance, u.created_at,
-              (SELECT count(*)::int FROM reservations r WHERE r.user_id=u.id AND r.status='active' AND r.slot_start>$1) AS upcoming
+              (SELECT count(*) FROM reservations r WHERE r.user_id=u.id AND r.status='active' AND r.slot_start>$1) AS upcoming
        FROM users u ORDER BY u.id LIMIT 1000`, [now()]);
     res.json({ users: rows.map((u) => ({ ...publicUser(u), createdAt: new Date(u.created_at).toISOString(), upcoming: u.upcoming })) });
   }));
@@ -446,7 +454,7 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     if (sets.length) {
       vals.push(id);
       try { await q(`UPDATE users SET ${sets.join(',')} WHERE id=$${vals.length}`, vals); }
-      catch (e) { if (e.code === '23505') fail(409, 'username_taken'); throw e; }
+      catch (e) { if (e.code === DUP) fail(409, 'username_taken'); throw e; }
       if (b.newPassword !== undefined) await q('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [id, id === Number(req.user.id) ? req.sessionHash : '']);
     }
     const { rows: [u] } = await q('SELECT id, username, name, is_admin, balance, created_at FROM users WHERE id=$1', [id]);
@@ -461,10 +469,10 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
     if (req.query.show !== undefined) add('t.show_id = ?', parseId(String(req.query.show)));
     const like = (v) => `%${String(v).trim().slice(0, 80).replace(/[\\%_]/g, '\\$&')}%`;
     if (typeof req.query.user === 'string' && req.query.user.trim()) {
-      vals.push(like(req.query.user)); where.push(`(u.name ILIKE $${vals.length} OR u.username ILIKE $${vals.length})`);
+      vals.push(like(req.query.user)); where.push(`(u.name LIKE $${vals.length} OR u.username COLLATE utf8mb4_0900_ai_ci LIKE $${vals.length})`);
     }
     if (typeof req.query.title === 'string' && req.query.title.trim()) {
-      vals.push(like(req.query.title)); where.push(`(s.title_he ILIKE $${vals.length} OR s.title_en ILIKE $${vals.length})`);
+      vals.push(like(req.query.title)); where.push(`(s.title_he LIKE $${vals.length} OR s.title_en LIKE $${vals.length})`);
     }
     const { rows } = await q(
       `SELECT t.id, t.code, t.price, t.status, t.created_at, u.name AS user_name, u.username AS user_username,
@@ -485,12 +493,12 @@ function createApp({ pool, now = () => new Date(), cookieSecure = false, trustPr
   // cancel tickets and refund their buyers (allowed even after the show started). All of them or none.
   async function refundTickets(ids) {
     return tx(async (c) => {
-      const { rows: owners } = await c.query('SELECT DISTINCT user_id FROM tickets WHERE id = ANY($1::bigint[]) ORDER BY user_id', [ids]);
+      const { rows: owners } = await c.query('SELECT DISTINCT user_id FROM tickets WHERE id IN ($1) ORDER BY user_id', [ids]);
       for (const o of owners) await c.query('SELECT 1 FROM users WHERE id=$1 FOR UPDATE', [o.user_id]); // users in id order, then tickets
-      const { rows } = await c.query('SELECT id, user_id, price, status FROM tickets WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE', [ids]);
+      const { rows } = await c.query('SELECT id, user_id, price, status FROM tickets WHERE id IN ($1) ORDER BY id FOR UPDATE', [ids]);
       if (rows.length !== ids.length) fail(404, 'not_found');
       if (rows.some((t) => t.status !== 'valid')) fail(409, 'already_sold');
-      await c.query("UPDATE tickets SET status='cancelled', sold_at=now() WHERE id = ANY($1::bigint[])", [ids]);
+      await c.query("UPDATE tickets SET status='cancelled', sold_at=now(3) WHERE id IN ($1)", [ids]);
       const perUser = new Map();
       for (const t of rows) perUser.set(t.user_id, (perUser.get(t.user_id) || 0) + t.price);
       for (const [uid, sum] of perUser) await c.query('UPDATE users SET balance=balance+$1 WHERE id=$2', [sum, uid]);

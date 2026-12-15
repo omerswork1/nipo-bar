@@ -36,23 +36,23 @@ jobs:
             db:
               - 'db/**'
 
-  # API tests need a real Postgres (capacity and concurrency rules are tested against it)
+  # API tests need a real MySQL (capacity and concurrency rules are tested against it)
   test-api:
     needs: changes
     if: needs.changes.outputs.api == 'true' || needs.changes.outputs.db == 'true'
     runs-on: ubuntu-latest
     services:
-      postgres:
-        image: postgres:16-alpine
+      mysql:
+        image: mysql:8.4
         env:
-          POSTGRES_PASSWORD: pw
-          POSTGRES_DB: nipo
-        ports: ['5432:5432']
+          MYSQL_ROOT_PASSWORD: pw
+          MYSQL_DATABASE: nipo
+        ports: ['3306:3306']
         options: >-
-          --health-cmd "pg_isready -U postgres -d nipo"
-          --health-interval 3s --health-timeout 3s --health-retries 20
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ppw --silent"
+          --health-interval 3s --health-timeout 3s --health-retries 30
     env:
-      DATABASE_URL: postgres://postgres:pw@localhost:5432/nipo
+      DATABASE_URL: mysql://root:pw@127.0.0.1:3306/nipo
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -61,7 +61,7 @@ jobs:
           cache: npm
           cache-dependency-path: api/package-lock.json
       - name: Apply migrations
-        run: for f in db/migrations/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
+        run: for f in db/migrations/*.sql; do mysql -h 127.0.0.1 -uroot -ppw nipo < "$f"; done
       - run: npm ci
         working-directory: api
       - run: npm test

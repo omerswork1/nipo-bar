@@ -1,6 +1,6 @@
 {
   "name": "nipo-api",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "commonjs",
   "main": "src/server.js",
@@ -10,6 +10,6 @@
   },
   "dependencies": {
     "express": "4.21.2",
-    "pg": "8.13.1"
+    "mysql2": "3.27.0"
   }
 }

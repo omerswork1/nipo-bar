@@ -1,13 +1,11 @@
-const { Pool } = require('pg');
+const { createPool } = require('./db');
 const { createApp } = require('./app');
 const { ensureAdmin } = require('./admin');
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: Number(process.env.PG_POOL_MAX || 10),
-  ssl: process.env.PG_SSL === 'true' ? { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false' } : undefined, // RDS: PG_SSL=true
+const pool = createPool(process.env.DATABASE_URL, {
+  max: Number(process.env.DB_POOL_MAX || 10),
+  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' } : undefined, // RDS: DB_SSL=true
 });
-pool.on('error', (e) => console.error('pg pool error', e.message));
 
 if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
   ensureAdmin(pool, process.env.ADMIN_USERNAME, process.env.ADMIN_PASSWORD).then(() => console.log('admin account ready'), (e) => { console.error(e.message); process.exit(1); });

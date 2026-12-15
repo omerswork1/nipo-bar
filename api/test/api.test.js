@@ -1,7 +1,8 @@
 // Integration tests: real Postgres, real HTTP. Skipped unless DATABASE_URL is set (compose / CI provide it).
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Pool } = require('pg');
+const { createPool } = require('../src/db');
+const { reset } = require('./helpers');
 const { createApp } = require('../src/app');
 
 const URL_ = process.env.DATABASE_URL;
@@ -44,13 +45,13 @@ const book = (c, slot = SLOT) => c.post('/api/reservations', { slot });
 
 test.before(async () => {
   if (!URL_) return;
-  pool = new Pool({ connectionString: URL_ });
+  pool = createPool(URL_);
   const app = createApp({ pool, now: () => new Date(nowMs), registerLimit: 100000 });
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
 test.after(async () => { if (server) await new Promise((r) => server.close(r)); if (pool) await pool.end(); });
-test.beforeEach(async () => { if (!URL_) return; nowMs = T0; await pool.query('TRUNCATE users, sessions, reservations RESTART IDENTITY CASCADE'); });
+test.beforeEach(async () => { if (!URL_) return; nowMs = T0; await reset(pool); });
 
 // ---------- auth
 test('register -> session cookie is httpOnly, /me works, logout kills the session', opts, async () => {
@@ -82,7 +83,7 @@ test('register validation and duplicates', opts, async () => {
   await bad({ username: { $ne: '' }, name: 'A', password: 'password123' }, 'invalid_username');
   assert.equal((await c.post('/api/auth/register', { username: 'a@b.co', name: 'A', password: 'password123' })).status, 201);
   await bad({ username: 'A@B.CO', name: 'B', password: 'password123' }, 'username_taken'); // case-insensitive
-  assert.equal((await pool.query('SELECT count(*)::int n FROM users')).rows[0].n, 1);
+  assert.equal((await pool.query('SELECT count(*) n FROM users')).rows[0].n, 1);
 });
 
 test('hebrew and unicode names survive', opts, async () => {
@@ -123,7 +124,7 @@ test('csrf: state-changing requests need the custom header; malformed bodies are
   assert.equal(form.status, 403);
   assert.equal((await u.call('POST', '/api/reservations', '{not json')).status, 400);
   assert.equal((await u.call('POST', '/api/auth/login', JSON.stringify({ x: 'y'.repeat(20000) }))).status, 413);
-  assert.equal((await pool.query('SELECT count(*)::int n FROM reservations')).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*) n FROM reservations')).rows[0].n, 0);
 });
 
 test('protected routes need a valid, unexpired session', opts, async () => {
@@ -162,7 +163,7 @@ test('deleting an account needs the password and removes its reservations and se
   assert.equal((await u.del('/api/me', { password: 'nope-nope' })).status, 403);
   assert.equal((await u.del('/api/me', { password: 'password123' })).status, 200);
   assert.equal((await u.get('/api/me')).status, 401);
-  for (const t of ['users', 'sessions', 'reservations']) assert.equal((await pool.query(`SELECT count(*)::int n FROM ${t}`)).rows[0].n, 0, t);
+  for (const t of ['users', 'sessions', 'reservations']) assert.equal((await pool.query(`SELECT count(*) n FROM ${t}`)).rows[0].n, 0, t);
 });
 
 // ---------- availability
@@ -205,7 +206,7 @@ test('invalid slots are refused and nothing is written', opts, async () => {
   const cases = [[undefined, 'bad_slot'], [null, 'bad_slot'], [123, 'bad_slot'], ['garbage', 'bad_slot'], ['2026-12-02T20:00:00', 'bad_slot'],
     ['2026-12-02T20:15:00Z', 'not_a_slot'], ['2026-12-05T20:00:00Z', 'not_a_slot'], ['2026-11-30T20:00:00Z', 'slot_in_past'], ['2027-06-02T20:00:00Z', 'too_far']];
   for (const [slot, code] of cases) { const r = await u.post('/api/reservations', { slot }); assert.equal(r.status, 400, String(slot)); assert.equal(r.body.error, code, String(slot)); }
-  assert.equal((await pool.query('SELECT count(*)::int n FROM reservations')).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*) n FROM reservations')).rows[0].n, 0);
 });
 
 test('capacity: the 4th person for a slot is refused; a cancellation frees the place', opts, async () => {
@@ -222,7 +223,7 @@ test('capacity frees on cancel', opts, async () => {
   assert.equal((await book(us[3])).body.error, 'slot_full');
   await us[0].del('/api/reservations/1');
   assert.equal((await book(us[3])).status, 201);
-  assert.equal((await pool.query("SELECT count(*)::int n FROM reservations WHERE status='active' AND slot_start=$1", [SLOT])).rows[0].n, 3);
+  assert.equal((await pool.query("SELECT count(*) n FROM reservations WHERE status='active' AND slot_start=$1", [new Date(SLOT)])).rows[0].n, 3);
 });
 
 test('concurrency: 8 people racing for one slot -> exactly 3 win', opts, async () => {
@@ -231,7 +232,7 @@ test('concurrency: 8 people racing for one slot -> exactly 3 win', opts, async (
   const won = results.filter((r) => r.status === 201).length;
   assert.equal(won, 3, results.map((r) => r.status).join());
   assert.ok(results.filter((r) => r.status !== 201).every((r) => r.status === 409 && r.body.error === 'slot_full'));
-  assert.equal((await pool.query("SELECT count(*)::int n FROM reservations WHERE status='active'")).rows[0].n, 3);
+  assert.equal((await pool.query("SELECT count(*) n FROM reservations WHERE status='active'")).rows[0].n, 3);
 });
 
 test('concurrency: the same person double-clicking books once', opts, async () => {
@@ -247,7 +248,7 @@ test('concurrency: racing moves into a slot with one place left admit only one',
   await book(c, SLOT2); await book(d, SLOT2); await book(e, SLOT2);
   const moves = await Promise.all([c, d, e].map((u, i) => u.patch(`/api/reservations/${i + 3}`, { slot: SLOT })));
   assert.equal(moves.filter((r) => r.status === 200).length, 1, moves.map((r) => r.status).join());
-  assert.equal((await pool.query("SELECT count(*)::int n FROM reservations WHERE status='active' AND slot_start=$1", [SLOT])).rows[0].n, 3);
+  assert.equal((await pool.query("SELECT count(*) n FROM reservations WHERE status='active' AND slot_start=$1", [new Date(SLOT)])).rows[0].n, 3);
 });
 
 test('one active reservation per night; another night is fine; cancelled ones do not count', opts, async () => {
@@ -315,10 +316,10 @@ test('cancel: idempotent, cannot modify afterwards, past reservations are frozen
 
 test('database constraints hold even if the API is bypassed', opts, async () => {
   const u = await newUser();
-  await pool.query("INSERT INTO reservations(user_id,slot_start,night) VALUES(1,$1,'2026-12-02')", [SLOT]);
-  await assert.rejects(pool.query("INSERT INTO reservations(user_id,slot_start,night) VALUES(1,$1,'2026-12-02')", [SLOT2]), { code: '23505' });
-  await assert.rejects(pool.query("INSERT INTO reservations(user_id,slot_start,night,status) VALUES(1,$1,'2026-12-03','weird')", [SLOT_THU]), { code: '23514' });
-  await assert.rejects(pool.query("INSERT INTO users(username,name,password_hash) VALUES('Upper@X.com','x','h')"), { code: '23514' });
+  await pool.query("INSERT INTO reservations(user_id,slot_start,night) VALUES(1,$1,'2026-12-02')", [new Date(SLOT)]);
+  await assert.rejects(pool.query("INSERT INTO reservations(user_id,slot_start,night) VALUES(1,$1,'2026-12-02')", [new Date(SLOT2)]), { code: 'ER_DUP_ENTRY' });
+  await assert.rejects(pool.query("INSERT INTO reservations(user_id,slot_start,night,status) VALUES(1,$1,'2026-12-03','weird')", [new Date(SLOT_THU)]), { code: 'ER_CHECK_CONSTRAINT_VIOLATED' });
+  await assert.rejects(pool.query("INSERT INTO users(username,name,password_hash) VALUES('Upper@X.com','x','h')"), { code: 'ER_CHECK_CONSTRAINT_VIOLATED' });
 });
 
 test('health and unknown routes', opts, async () => {
@@ -408,6 +409,6 @@ test('ensureAdmin creates, promotes and refreshes the password', opts, async () 
   assert.equal((await client().post('/api/auth/login', { username: 'boss@example.com', password: 'first-pass-1' })).status, 401);
   assert.equal((await client().post('/api/auth/login', { username: 'boss@example.com', password: 'second-pass-2' })).status, 200);
   const reg = await newUser(); await ensureAdmin(pool, reg.username, 'promoted-pass-3');
-  assert.equal((await pool.query('SELECT is_admin FROM users WHERE username=$1', [reg.username])).rows[0].is_admin, true);
+  assert.equal((await pool.query('SELECT is_admin FROM users WHERE username=$1', [reg.username])).rows[0].is_admin, 1);
   await assert.rejects(ensureAdmin(pool, 'bad', 'short'));
 });

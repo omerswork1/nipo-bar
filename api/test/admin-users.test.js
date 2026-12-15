@@ -1,7 +1,8 @@
 // Admin user management. Real Postgres + HTTP; skipped without DATABASE_URL.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Pool } = require('pg');
+const { createPool } = require('../src/db');
+const { reset } = require('./helpers');
 const { createApp } = require('../src/app');
 
 const URL_ = process.env.DATABASE_URL;
@@ -36,13 +37,13 @@ async function newAdmin() { const a = await newUser('Boss'); await pool.query('U
 
 test.before(async () => {
   if (!URL_) return;
-  pool = new Pool({ connectionString: URL_ });
+  pool = createPool(URL_);
   const app = createApp({ pool, now: () => new Date(T0), registerLimit: 100000 });
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
 test.after(async () => { if (server) await new Promise((r) => server.close(r)); if (pool) await pool.end(); });
-test.beforeEach(async () => { if (URL_) await pool.query('TRUNCATE users, sessions, reservations RESTART IDENTITY CASCADE'); });
+test.beforeEach(async () => { if (URL_) await reset(pool); });
 
 test('user management is admin only', opts, async () => {
   const u = await newUser();
@@ -50,7 +51,7 @@ test('user management is admin only', opts, async () => {
     assert.equal((await client().call(m, p, b)).status, 401, `anon ${m}`);
     const r = await u.call(m, p, b); assert.equal(r.status, 403, `user ${m}`); assert.equal(r.body.error, 'forbidden');
   }
-  assert.equal((await pool.query('SELECT count(*)::int n FROM users')).rows[0].n, 1);
+  assert.equal((await pool.query('SELECT count(*) n FROM users')).rows[0].n, 1);
   assert.equal((await pool.query('SELECT name FROM users')).rows[0].name, 'Dana');
 });
 
@@ -98,7 +99,7 @@ test('an admin cannot demote or delete themselves, but can reset their own passw
   assert.equal((await a.del(`/api/admin/users/${a.id}`)).body.error, 'cannot_delete_self');
   assert.equal((await a.patch(`/api/admin/users/${a.id}`, { isAdmin: true, newPassword: 'another-pass-1' })).status, 200);
   assert.equal((await a.get('/api/me')).status, 200);
-  assert.equal((await pool.query('SELECT is_admin FROM users WHERE id=$1', [a.id])).rows[0].is_admin, true);
+  assert.equal((await pool.query('SELECT is_admin FROM users WHERE id=$1', [a.id])).rows[0].is_admin, 1);
 });
 
 test('one admin can demote another, and the demoted admin loses access at once', opts, async () => {
@@ -112,8 +113,8 @@ test('deleting a user removes their sessions and reservations, and the slot is f
   await u.post('/api/reservations', { slot: SLOT });
   assert.equal((await a.del(`/api/admin/users/${u.id}`)).status, 200);
   assert.equal((await u.get('/api/me')).status, 401);
-  assert.equal((await pool.query('SELECT count(*)::int n FROM reservations')).rows[0].n, 0);
-  assert.equal((await pool.query('SELECT count(*)::int n FROM sessions WHERE user_id=$1', [u.id])).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*) n FROM reservations')).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*) n FROM sessions WHERE user_id=$1', [u.id])).rows[0].n, 0);
   assert.equal((await v.post('/api/reservations', { slot: SLOT })).status, 201);
   assert.equal((await a.del(`/api/admin/users/${u.id}`)).status, 404); // already gone
   assert.equal((await a.del('/api/admin/users/abc')).status, 404);

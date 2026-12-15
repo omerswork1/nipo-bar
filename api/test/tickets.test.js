@@ -1,7 +1,8 @@
 // Wallet, shows and tickets. Real Postgres + HTTP; skipped without DATABASE_URL.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Pool } = require('pg');
+const { createPool } = require('../src/db');
+const { reset } = require('./helpers');
 const { createApp } = require('../src/app');
 
 const URL_ = process.env.DATABASE_URL;
@@ -35,15 +36,15 @@ async function newUser(balance = 0) {
 // a show the test owns; starts after the fake clock unless told otherwise
 async function newShow({ price = 100, capacity = 10, startsAt = '2026-12-10T19:00:00Z' } = {}) {
   const slug = `test-${++showSeq}-${Date.now()}`;
-  const { rows: [s] } = await pool.query(
-    `INSERT INTO shows(slug,title_he,title_en,blurb_he,blurb_en,glyph,hue,price,capacity,starts_at) VALUES($1,'ה','T','ב','B','T',100,$2,$3,$4) RETURNING id`,
-    [slug, price, capacity, startsAt]);
-  return Number(s.id);
+  const s = await pool.query(
+    `INSERT INTO shows(slug,title_he,title_en,blurb_he,blurb_en,glyph,hue,price,capacity,starts_at) VALUES($1,'ה','T','ב','B','T',100,$2,$3,$4)`,
+    [slug, price, capacity, new Date(startsAt)]);
+  return Number(s.insertId);
 }
 
 test.before(async () => {
   if (!URL_) return;
-  pool = new Pool({ connectionString: URL_ });
+  pool = createPool(URL_);
   const app = createApp({ pool, now: () => new Date(T0), registerLimit: 100000 });
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
@@ -53,7 +54,7 @@ test.after(async () => {
   if (server) await new Promise((r) => server.close(r));
   if (pool) await pool.end();
 });
-test.beforeEach(async () => { if (URL_) await pool.query('TRUNCATE users, sessions, reservations RESTART IDENTITY CASCADE'); });
+test.beforeEach(async () => { if (URL_) await reset(pool); });
 
 test('wallet needs a login, starts empty and tops up by click', opts, async () => {
   assert.equal((await client().post('/api/wallet/topup', { amount: 100 })).status, 401);
@@ -112,7 +113,7 @@ test('not enough money, unknown or finished shows, and the per-show limit are re
   const show = await newShow({ price: 300 }), poor = await newUser(299);
   const r = await poor.post(`/api/shows/${show}/tickets`);
   assert.equal(r.status, 409); assert.equal(r.body.error, 'insufficient_funds'); assert.equal(r.body.price, 300); assert.equal(r.body.balance, 299);
-  assert.equal((await pool.query('SELECT count(*)::int n FROM tickets')).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*) n FROM tickets')).rows[0].n, 0);
   assert.equal((await poor.post('/api/shows/99999999/tickets')).status, 404);
   assert.equal((await poor.post('/api/shows/abc/tickets')).status, 404);
   const gone = await newShow({ startsAt: '2026-11-30T19:00:00Z', price: 1 }), rich = await newUser(1000);
@@ -130,8 +131,8 @@ test('the last seat goes to exactly one buyer', opts, async () => {
   const rs = await Promise.all(buyers.map((b) => b.post(`/api/shows/${show}/tickets`)));
   assert.equal(rs.filter((r) => r.status === 201).length, 2);
   assert.ok(rs.filter((r) => r.status !== 201).every((r) => r.body.error === 'sold_out'));
-  assert.equal((await pool.query("SELECT count(*)::int n FROM tickets WHERE show_id=$1 AND status='valid'", [show])).rows[0].n, 2);
-  const spent = (await pool.query('SELECT sum(100-balance)::int s FROM users')).rows[0].s;
+  assert.equal((await pool.query("SELECT count(*) n FROM tickets WHERE show_id=$1 AND status='valid'", [show])).rows[0].n, 2);
+  const spent = (await pool.query('SELECT CAST(sum(100-balance) AS SIGNED) s FROM users')).rows[0].s;
   assert.equal(spent, 100); // only the two winners paid
 });
 
@@ -165,7 +166,7 @@ test('a ticket can be sold once, only by its owner, and not after the show start
   assert.equal((await pool.query('SELECT balance FROM users WHERE id=$1', [u.id])).rows[0].balance, 200);
   // start time passes: ticket stays, no refund
   const t2 = (await u.post(`/api/shows/${show}/tickets`)).body.ticket;
-  await pool.query("UPDATE shows SET starts_at='2026-11-30T19:00:00Z' WHERE id=$1", [show]);
+  await pool.query("UPDATE shows SET starts_at='2026-11-30 19:00:00' WHERE id=$1", [show]);
   const late = await u.del(`/api/tickets/${t2.id}`);
   assert.equal(late.status, 409); assert.equal(late.body.error, 'show_started');
   const mine = (await u.get('/api/tickets')).body.tickets;
@@ -176,7 +177,7 @@ test('deleting a user removes their tickets', opts, async () => {
   const show = await newShow(), u = await newUser(500);
   await u.post(`/api/shows/${show}/tickets`);
   await pool.query('DELETE FROM users WHERE id=$1', [u.id]);
-  assert.equal((await pool.query('SELECT count(*)::int n FROM tickets')).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*) n FROM tickets')).rows[0].n, 0);
 });
 
 test('several tickets can be bought at once, for the total price, all or nothing', opts, async () => {
@@ -204,7 +205,7 @@ test('bad quantities, too few seats and too little money refuse the whole order'
   const poor = await newUser(250), big = await newShow({ price: 100, capacity: 10 });
   const m = await poor.post(`/api/shows/${big}/tickets`, { quantity: 3 });
   assert.equal(m.status, 409); assert.equal(m.body.error, 'insufficient_funds'); assert.equal(m.body.price, 300);
-  assert.equal((await pool.query('SELECT count(*)::int n FROM tickets')).rows[0].n, 0);
+  assert.equal((await pool.query('SELECT count(*) n FROM tickets')).rows[0].n, 0);
   assert.equal((await pool.query('SELECT balance FROM users WHERE id=$1', [poor.id])).rows[0].balance, 250);
 });
 
@@ -227,7 +228,7 @@ test('several tickets can be sold back at once; any problem sells none', opts, a
   const again = await u.post('/api/tickets/sell', { ids: [ta[0].id, ta[2].id] });
   assert.equal(again.status, 409); assert.equal(again.body.error, 'already_sold');
   assert.equal((await u.get('/api/tickets')).body.tickets.length, 1); // the valid one was not sold with the bad batch
-  await pool.query("UPDATE shows SET starts_at='2026-11-30T19:00:00Z' WHERE id=$1", [a]);
+  await pool.query("UPDATE shows SET starts_at='2026-11-30 19:00:00' WHERE id=$1", [a]);
   assert.equal((await u.post('/api/tickets/sell', { ids: [ta[2].id] })).body.error, 'show_started');
 });
 
@@ -254,7 +255,7 @@ test('admin can list tickets and cancel one, which refunds the buyer and frees t
   assert.equal((await v.post(`/api/shows/${show}/tickets`)).status, 201); // the seat is free again
   // after the show started the user cannot sell back, but an admin can still cancel and refund
   const late = (await u.post(`/api/shows/${await newShow({ price: 50 })}/tickets`)).body.ticket;
-  await pool.query("UPDATE shows SET starts_at='2026-11-30T19:00:00Z' WHERE id=$1", [late.show.id]);
+  await pool.query("UPDATE shows SET starts_at='2026-11-30 19:00:00' WHERE id=$1", [late.show.id]);
   assert.equal((await u.del(`/api/tickets/${late.id}`)).status, 409);
   assert.equal((await admin.del(`/api/admin/tickets/${late.id}`)).status, 200);
 });
