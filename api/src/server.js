@@ -2,6 +2,8 @@ const { createPool } = require('./db');
 const { createApp } = require('./app');
 const { ensureAdmin } = require('./admin');
 
+if (!process.env.DATABASE_URL) { console.error('DATABASE_URL is not set (mysql://user:pass@host:3306/db)'); process.exit(1); }
+
 const pool = createPool(process.env.DATABASE_URL, {
   max: Number(process.env.DB_POOL_MAX || 10),
   ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' } : undefined, // RDS: DB_SSL=true
