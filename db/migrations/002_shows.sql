@@ -4,7 +4,7 @@ INSERT INTO shows (slug, title_he, title_en, blurb_he, blurb_en, glyph, hue, pri
 SELECT s.slug, s.title_he, s.title_en, s.blurb_he, s.blurb_en, s.glyph, s.hue, s.price, s.capacity,
        CONVERT_TZ(DATE_ADD(DATE_ADD(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', 'Asia/Jerusalem')), INTERVAL s.days DAY), INTERVAL s.hour HOUR), 'Asia/Jerusalem', '+00:00')
 FROM (
-  SELECT 'fisher-man' AS slug, 'איש הווישרים' AS title_he, 'The Visher Man' AS title_en, 'עומד ליד המים מאז 2019. עוד לא תפס כלום. הערב הוא מדבר.' AS blurb_he, 'Standing by the water since 2019. Has not caught a thing. Tonight, he speaks.' AS blurb_en, 'FISH' AS glyph, 200 AS hue, 60 AS price, 40 AS capacity, 3 AS days, 21 AS hour
+  SELECT 'fisher-man' AS slug, 'איש הווישרים' AS title_he, 'The Visher Man' AS title_en, 'עומד על הבמה ומנגב את האוויר בשתי ידיים, שמאלה וימינה, כמו מגבי שמשה קדמית. אף אחד לא יודע על מה. כולם מסתכלים.' AS blurb_he, 'One man, two arms, wiping the air left and right like windshield wipers. Nobody knows why. Nobody looks away.' AS blurb_en, 'FISH' AS glyph, 200 AS hue, 60 AS price, 40 AS capacity, 3 AS days, 21 AS hour
   UNION ALL
   SELECT 'lebron',       'לברון ג''יימס: מופע חי',   'LeBron James Live',         'You are my sunshine. איש אחד, מיקרופון אחד, תו אחד ארוך מאוד.', 'You are my sunshine. One man, one microphone, one very long note.', 'LBJ',  40, 250, 20,  5, 22
   UNION ALL
